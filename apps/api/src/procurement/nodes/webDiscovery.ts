@@ -1,4 +1,4 @@
-import type { ProcurementStateType, LineItemQuotes } from "../state.js";
+import type { ProcurementStateType, LineItemQuotes, SupplierLead } from "../state.js";
 import { discoverWebQuotes } from "../lib/webSourcing/index.js";
 
 // "Axme Electronic Pvt Ltd" and "axme electronic" should count as the same company.
@@ -16,7 +16,7 @@ export async function webDiscovery(state: ProcurementStateType) {
 
   const lineItemQuotes: LineItemQuotes[] = await Promise.all(
     state.lineItemQuotes.map(async (liq) => {
-      let web: Awaited<ReturnType<typeof discoverWebQuotes>> = [];
+      let web: Awaited<ReturnType<typeof discoverWebQuotes>> = { quotes: [], leads: [] };
       try {
         web = await discoverWebQuotes(liq.lineItem);
       } catch (err) {
@@ -25,10 +25,19 @@ export async function webDiscovery(state: ProcurementStateType) {
 
       // Skip web results that are really a registered supplier we already have a quote from.
       const known = new Set(liq.quotes.map((q) => normName(q.supplierName)));
-      const fresh = web.filter((q) => !known.has(normName(q.supplierName)));
+      const fresh = web.quotes.filter((q) => !known.has(normName(q.supplierName)));
+
+      // A lead is dropped if the supplier is registered or already has a priced quote.
+      const priced = new Set(fresh.map((q) => normName(q.supplierName)));
+      const leads: SupplierLead[] = web.leads.filter((l) => {
+        const n = normName(l.supplierName);
+        return !known.has(n) && !priced.has(n);
+      });
 
       const quotes = [...liq.quotes, ...fresh];
-      return { ...liq, quotes, hasMatch: quotes.length > 0 };
+      // hasMatch stays based on priced quotes only: scoring and plans need real prices.
+      // The page shows leads separately, so an item with only leads is still displayed.
+      return { ...liq, quotes, leads, hasMatch: quotes.length > 0 };
     })
   );
 

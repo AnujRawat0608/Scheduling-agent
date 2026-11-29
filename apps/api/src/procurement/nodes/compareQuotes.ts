@@ -238,8 +238,10 @@ export async function compareQuotes(state: ProcurementStateType) {
   const weights = (requested && WEIGHT_PRESETS[requested]) || WEIGHT_PRESETS.balanced;
 
   const scored = scoreAllLineItems(state.lineItemQuotes, rates, { daysUntilDeadline, weights });
-  void logPriceObservations(state.taskId, scored); // fire-and-forget, never throws
-  const anyMatch = scored.some((liq) => liq.hasMatch);
+void logPriceObservations(state.taskId, scored.map((l) => ({ ...l, scoredQuotes: l.scoredQuotes.filter(isVerifiedQuote) }))); // fire-and-forget, never throws
+   // A lead (a web supplier that lists the product but shows no price) is not a priced match,
+  // but it is still a result the buyer can act on, so it must not turn the request into "failed".
+  const anyMatch = scored.some((liq) => liq.hasMatch || (liq.leads?.length ?? 0) > 0);
 
   if (!anyMatch) {
     const mode = state.request?.sourceMode ?? "registered";
@@ -257,8 +259,8 @@ export async function compareQuotes(state: ProcurementStateType) {
 
   const { plans, capped } = buildAllPlans(scored);
 
-  // Quotes exist but none are from registered suppliers (web-only results). There is nothing
-  // to approve, so finish here: the buyer reviews the web quotes and requests quotes directly.
+   // Quotes or leads exist but none are from registered suppliers (web-only results). There is nothing
+  // to approve, so finish here: the buyer reviews the web results and requests quotes directly.
   if (plans.length === 0) {
     return {
       lineItemQuotes: scored,

@@ -89,7 +89,17 @@ export interface QuoteScore extends SupplierQuote {
   isBest: boolean;
   rationale: string;
   meetsDeadline?: boolean;
+  flags?: string[];
 }
+export type SupplierLead = {
+  supplierName: string;
+  productTitle: string;
+  sourceUrl: string;
+  contactEmail?: string;
+  confidence: number;
+  fetchedAt: string;
+};
+
 
 export interface LineItemQuotes {
   lineItem: LineItem;
@@ -97,6 +107,7 @@ export interface LineItemQuotes {
   scoredQuotes: QuoteScore[];
   topQuotes: QuoteScore[];
   hasMatch: boolean;
+  leads?: SupplierLead[];
 }
 
 export interface FulfillmentLeg {

@@ -13,6 +13,9 @@ export type QuoteSource = "registered" | "web" | "catalog";
 /** Which suppliers the buyer wants searched. */
 export type SourceMode = "registered" | "both" | "web";
 
+/** Why a web quote is shown with a warning instead of being rejected. */
+export type QuoteFlag = "price_far_from_title" | "title_missing_qualifier" | "different_size";
+
 export interface SupplierQuote {
   supplierName: string;
   supplierId: string | null;
@@ -41,6 +44,17 @@ export interface SupplierQuote {
   moqKnown?: boolean;         // false = page didn't say; moq is a placeholder
   shippingKnown?: boolean;    // false = shippingCost 0 means "not quoted", NOT free
   leadTimeAssumed?: boolean;  // true = a default lead time was used
+  flags?: QuoteFlag[];        // soft warnings (possible different size/variant). Empty/undefined = passed every check
+}
+
+/** A supplier that lists the product but shows no price ("Get quote" sites). Never scored. */
+export interface SupplierLead {
+  supplierName: string;
+  productTitle: string;
+  sourceUrl: string;
+  contactEmail?: string;
+  confidence: number;
+  fetchedAt: string;
 }
 
 export interface PricingBreakdown {
@@ -67,6 +81,7 @@ export interface QuoteScore extends SupplierQuote {
 export interface LineItemQuotes {
   lineItem: LineItem;
   quotes: SupplierQuote[];
+  leads?: SupplierLead[];     // NEW: web suppliers with no visible price (shown separately, not scored)
   scoredQuotes: QuoteScore[];
   topQuotes: QuoteScore[];
   hasMatch: boolean;

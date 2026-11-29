@@ -25,6 +25,8 @@ import { rfqAcceptRouter } from "./routes/rfqAccept.js";
 import { tariffRouter } from "./routes/tariff.js";
 import { rfqRevisionRouter } from "./routes/rfqRevision.js";
 import { supplierTrustRouter } from "./routes/supplierTrust.js";
+import { warmSeedCatalogs } from "./procurement/lib/webSourcing/seedSuppliers.js"; // adjust the path
+void warmSeedCatalogs();
 
 
 

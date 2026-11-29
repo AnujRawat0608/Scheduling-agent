@@ -1,0 +1,247 @@
+import type { LineItem, SupplierQuote, SupplierLead } from "../../state.js";
+import { DEFAULT_LEAD_TIME_DAYS } from "./extract.js";
+import { missingQualifier } from "./offerChecks.js";
+
+/**
+ * Local catalogue of the curated supplier sites.
+ *
+ * Instead of asking a supplier's site (or an LLM) about every request, each supplier's whole
+ * product list is downloaded once, kept in memory, and searched locally. A search is then a
+ * string match: instant, no LLM tokens, no scraping credits, and it still works when the
+ * supplier's site is slow.
+ *
+ * Works for any store that publishes its product list as JSON:
+ *  - "shopify":     /products.json
+ *  - "woocommerce": /wp-json/wc/store/v1/products (WooCommerce Store API, enabled on most stores)
+ *
+ * Refresh: a catalogue younger than WEB_CATALOG_TTL_MIN (default 6 hours) is used as is. An older
+ * one is still used right away while a fresh copy loads in the background, so a search never
+ * waits for a refresh. Only the very first load after a server start waits.
+ *
+ * Prices are "as of the last refresh", so keep the TTL in hours, not days.
+ */
+
+const DEBUG = process.env.WEB_DEBUG === "true";
+const TTL_MS = Number(process.env.WEB_CATALOG_TTL_MIN ?? 360) * 60_000;
+const LOAD_TIMEOUT_MS = Number(process.env.WEB_CATALOG_LOAD_TIMEOUT_MS ?? 30_000);
+const MAX_PAGES = 10; // 10 pages of 100-250 products is far beyond a small supplier's catalogue
+
+export type CatalogPlatform = "shopify" | "woocommerce";
+
+/** The part of a seed supplier the catalogue needs (kept here so this file imports nothing from seeds.ts). */
+export type CatalogSeed = {
+  domain: string;
+  name: string;
+  country: string | null;
+  currency: string | null;
+  platform: CatalogPlatform;
+};
+
+export type CatalogItem = {
+  title: string;
+  url: string; // absolute
+  price: number | null; // null = listed without a price
+  currency: string | null;
+};
+
+type CacheEntry = { at: number; items: CatalogItem[] };
+const cache = new Map<string, CacheEntry>();
+const loading = new Map<string, Promise<CatalogItem[]>>(); // one load per site at a time
+
+/* ---------- matching (also used by seeds.ts) ---------- */
+
+const norm = (s: string) => s.toLowerCase().replace(/æ/g, "ae");
+
+// "HÆMNG1550", "XT-60" and "XT60" all split the same way: letter runs and digit runs.
+const toks = (s: string) =>
+  (norm(s).match(/[a-z]+|\d+/g) ?? []).filter((t) => t.length >= 2 || /\d/.test(t));
+
+/**
+ * Every model token in the request (a token with a digit, like 1404 or 4500kv) must be in the title,
+ * plus enough of the other words. Keeps "QPT 1404 4500KV" from matching a different motor.
+ */
+export function titleMatches(request: string, title: string): boolean {
+  const r = toks(request);
+  const t = new Set(toks(title));
+  if (r.filter((x) => /\d/.test(x)).some((m) => !t.has(m))) return false;
+  return r.filter((x) => t.has(x)).length >= Math.min(2, r.length);
+}
+
+/* ---------- loaders ---------- */
+
+const decode = (s: string) =>
+  s
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#8211;|&ndash;/g, "-")
+    .replace(/&#8243;|&#8217;/g, "'");
+
+async function getJson<T>(url: string): Promise<T | null> {
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(LOAD_TIMEOUT_MS),
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as T;
+}
+
+async function loadShopify(seed: CatalogSeed): Promise<CatalogItem[]> {
+  const items: CatalogItem[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const data = await getJson<{ products?: any[] }>(`https://${seed.domain}/products.json?limit=250&page=${page}`);
+    const batch = data?.products ?? [];
+    if (batch.length === 0) break;
+    for (const p of batch) {
+      if (!p?.title || !p?.handle) continue;
+      // The price lives on the variants. Use the cheapest one that can be bought.
+      const prices = (p.variants ?? [])
+        .filter((v: any) => v.available !== false)
+        .map((v: any) => Number(v.price))
+        .filter((n: number) => Number.isFinite(n) && n > 0);
+      if (prices.length === 0 && (p.variants ?? []).length > 0) continue; // every variant is out of stock
+      items.push({
+        title: decode(String(p.title)),
+        url: `https://${seed.domain}/products/${p.handle}`,
+        price: prices.length > 0 ? Math.min(...prices) : null,
+        currency: seed.currency,
+      });
+    }
+    if (batch.length < 250) break;
+  }
+  return items;
+}
+
+async function loadWoo(seed: CatalogSeed): Promise<CatalogItem[]> {
+  const items: CatalogItem[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const batch =
+      (await getJson<any[]>(`https://${seed.domain}/wp-json/wc/store/v1/products?per_page=100&page=${page}`)) ?? [];
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    for (const p of batch) {
+      if (!p?.name || !p?.permalink || p.is_in_stock === false) continue;
+      // Store API prices are integers in the currency's smallest unit (e.g. 164900 = 1649.00).
+      const minor = Number(p.prices?.currency_minor_unit ?? 2);
+      const raw = Number(p.prices?.price);
+      const price = Number.isFinite(raw) && raw > 0 ? raw / 10 ** minor : null;
+      items.push({
+        title: decode(String(p.name)),
+        url: String(p.permalink),
+        price,
+        currency: (p.prices?.currency_code as string | undefined) ?? seed.currency,
+      });
+    }
+    if (batch.length < 100) break;
+  }
+  return items;
+}
+
+async function loadCatalog(seed: CatalogSeed): Promise<CatalogItem[]> {
+  const started = Date.now();
+  const items = seed.platform === "shopify" ? await loadShopify(seed) : await loadWoo(seed);
+  console.log(`[catalog] ${seed.domain}: loaded ${items.length} product(s) in ${Date.now() - started}ms`);
+  return items;
+}
+
+/* ---------- cache ---------- */
+
+function refresh(seed: CatalogSeed): Promise<CatalogItem[]> {
+  let pending = loading.get(seed.domain);
+  if (!pending) {
+    pending = loadCatalog(seed)
+      .then((items) => {
+        // An empty result (site down, endpoint turned off) never replaces a catalogue we already have.
+        if (items.length > 0) cache.set(seed.domain, { at: Date.now(), items });
+        return items;
+      })
+      .finally(() => loading.delete(seed.domain));
+    loading.set(seed.domain, pending);
+  }
+  return pending;
+}
+
+export async function getCatalog(seed: CatalogSeed): Promise<CatalogItem[]> {
+  const cached = cache.get(seed.domain);
+  if (cached && Date.now() - cached.at < TTL_MS) return cached.items;
+
+  if (cached) {
+    // Stale: answer from the old copy now and refresh behind the scenes.
+    refresh(seed).catch((err) =>
+      console.warn(`[catalog] ${seed.domain}: background refresh failed:`, err instanceof Error ? err.message : err)
+    );
+    return cached.items;
+  }
+  return refresh(seed); // first load: wait for it
+}
+
+/** Loads the catalogues ahead of the first search (call once when the server starts). */
+export async function warmCatalogs(seeds: CatalogSeed[]): Promise<void> {
+  const results = await Promise.allSettled(seeds.map((s) => getCatalog(s)));
+  results.forEach((r, i) => {
+    if (r.status === "rejected") {
+      console.warn(
+        `[catalog] ${seeds[i].domain}: warm-up failed:`,
+        r.reason instanceof Error ? r.reason.message : r.reason
+      );
+    }
+  });
+}
+
+/* ---------- search ---------- */
+
+export type CatalogResult = { quotes: SupplierQuote[]; leads: SupplierLead[] };
+
+/** Matches the request against a supplier's cached catalogue. No network call unless the catalogue isn't loaded yet. */
+export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Promise<CatalogResult> {
+  const items = await getCatalog(seed);
+  const request = [lineItem.item, lineItem.specifications].filter(Boolean).join(" ");
+  const matches = items.filter((i) => titleMatches(request, i.title) && !missingQualifier(request, i.title));
+
+  if (DEBUG) console.log(`[catalog] ${seed.domain}: "${request}" -> ${matches.length} of ${items.length} product(s)`);
+
+  const now = new Date().toISOString();
+  const quotes: SupplierQuote[] = [];
+  const leads: SupplierLead[] = [];
+
+  for (const m of matches) {
+    if (m.price == null) {
+      leads.push({
+        supplierName: seed.name,
+        productTitle: m.title,
+        sourceUrl: m.url,
+        confidence: 0.6,
+        fetchedAt: now,
+      });
+      continue;
+    }
+    quotes.push({
+      supplierName: seed.name,
+      supplierId: null,
+      supplierRegion: null,
+      supplierCountry: seed.country,
+      offerItem: m.title,
+      unitPrice: m.price,
+      currency: m.currency ?? seed.currency ?? "INR",
+      quantityAvailable: 0,
+      stockKnown: false,
+      leadTimeDays: DEFAULT_LEAD_TIME_DAYS,
+      leadTimeAssumed: true,
+      shippingCost: 0,
+      shippingKnown: false,
+      moq: 1,
+      moqKnown: false,
+      taxType: null,
+      taxRate: null,
+      taxInclusive: false,
+      respondedAt: now,
+      source: "web",
+      sourceUrl: m.url,
+      fetchedAt: now,
+      // The price comes from the store's own data, not from a model reading page text.
+      confidence: 0.85,
+    });
+  }
+  return { quotes, leads };
+}

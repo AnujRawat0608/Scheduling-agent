@@ -63,7 +63,10 @@ function buildExamplePrompt() {
 }
 
 /** Mail link for a supplier found on the web (not registered). Falls back to their page when no email is known. */
-function webRfqHref(item: { item: string; quantity: number }, q: QuoteScore): string {
+function webRfqHref(
+  item: { item: string; quantity: number },
+  q: { supplierName: string; contactEmail?: string; sourceUrl?: string }
+): string {
   if (!q.contactEmail) return q.sourceUrl ?? "#";
   const subject = encodeURIComponent(`Request for quotation: ${item.item} x ${item.quantity}`);
   const body = encodeURIComponent(
@@ -916,7 +919,12 @@ function NewProcurementInner() {
 
           {state?.status === "done" &&
             !state.recommendedPlan &&
-            state.lineItemQuotes?.some((liq) => liq.topQuotes.some((q) => q.source && q.source !== "registered")) && (
+                        state.lineItemQuotes?.some(
+              (liq) =>
+                liq.topQuotes.some((q) => q.source && q.source !== "registered") ||
+                (liq.scoredQuotes ?? []).some((q) => q.source && q.source !== "registered") ||
+                (liq.leads?.length ?? 0) > 0
+            ) && (
               <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                 These results were found on the web and are
                 unverified, so request a quote from the supplier directly.
@@ -929,9 +937,28 @@ function NewProcurementInner() {
               <h3 className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
                 Per-item options
               </h3>
-              {state.lineItemQuotes.map((liq, i) => {
+                            {state.lineItemQuotes.map((liq, i) => {
+                // Web results only exist when the buyer searched the web ("Registered + web" or "Web only").
+                const searchMode = state.request?.sourceMode;
+                const webEnabled = searchMode === "web" || searchMode === "both";
+                const isWebQuote = (q: QuoteScore) => !!q.source && q.source !== "registered";
+
+                const registeredQuotes = liq.topQuotes.filter((q) => !isWebQuote(q));
+
+                // Every web quote (not just the top few), cheapest first. Lead time is assumed for
+                // web results, so price is the only fair order.
+                const webQuotes = !webEnabled
+                  ? []
+                  : (liq.scoredQuotes ?? liq.topQuotes)
+                      .filter((q) => isWebQuote(q) && q.totalCost !== null)
+                      .sort((a, b) => (a.totalCost ?? Infinity) - (b.totalCost ?? Infinity));
+
+                // Suppliers that list the product but show no price.
+                const leads = webEnabled ? liq.leads ?? [] : [];
+
+                // Web quotes have an assumed lead time, so only registered quotes trigger this warning.
                 const noneOnTime =
-                  liq.topQuotes.length > 0 && liq.topQuotes.every((q) => q.meetsDeadline === false);
+                  registeredQuotes.length > 0 && registeredQuotes.every((q) => q.meetsDeadline === false);
                 return (
                   <div key={i} className="space-y-2">
                     <p className="text-xs font-semibold text-neutral-800">
@@ -939,7 +966,7 @@ function NewProcurementInner() {
                       <span className="font-normal text-neutral-400">× {liq.lineItem.quantity}</span>
                     </p>
 
-                    {!liq.hasMatch ? (
+                                        {!liq.hasMatch && webQuotes.length === 0 && leads.length === 0 ? (
                       <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                         {isProcessing
                           ? "Finding suppliers for your request."
@@ -950,10 +977,11 @@ function NewProcurementInner() {
                         {noneOnTime && (
                           <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                             No supplier can deliver by the required date. The earliest is{" "}
-                            {Math.min(...liq.topQuotes.map((q) => q.leadTimeDays))} days. Use web search to find
+                                                        {Math.min(...registeredQuotes.map((q) => q.leadTimeDays))} days. Use web search to find
                             more suppliers.
                           </p>
                         )}
+                          {registeredQuotes.length > 0 && (
                         <div className="overflow-x-auto rounded-lg border border-neutral-200">
                           <table className="w-full text-xs">
                             <thead className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
@@ -968,7 +996,7 @@ function NewProcurementInner() {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-neutral-200">
-                              {liq.topQuotes.map((q: QuoteScore, j: number) => {
+                                {registeredQuotes.map((q: QuoteScore, j: number) => {
                                 const rowKey = `${i}-${q.supplierId ?? q.supplierName}-${j}`;
                                 const isWeb = !!q.source && q.source !== "registered";
                                 const href = isWeb
@@ -1250,9 +1278,120 @@ function NewProcurementInner() {
                                   </tr>
                                 );
                               })}
-                            </tbody>
+                                                       </tbody>
                           </table>
                         </div>
+                        )}
+
+                        {/* Web results: name and price only */}
+                        {webQuotes.length > 0 && (
+                          <div className="overflow-x-auto rounded-lg border border-neutral-200">
+                            <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-[11px] text-amber-800">
+                              <span className="font-medium">
+                                Found on the web: {webQuotes.length} supplier{webQuotes.length === 1 ? "" : "s"}
+                              </span>
+                              <span>Unverified. Confirm the price with the supplier.</span>
+                            </div>
+                            <table className="w-full text-xs">
+                              <thead className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                                <tr>
+                                  <th className="px-4 py-3 text-left">Supplier</th>
+                                  <th className="px-4 py-3 text-left">Product</th>
+                                  <th className="px-4 py-3 text-right">Price</th>
+                                  <th className="px-4 py-3 text-right">Action</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-neutral-200">
+                                {webQuotes.map((q, j) => {
+                                  const approx = unitApprox(q);
+                                  const flagged = (q.flags?.length ?? 0) > 0;
+                                  return (
+                                    <tr key={`web-${i}-${q.sourceUrl ?? q.supplierName}-${j}`} className="hover:bg-slate-50">
+                                      <td className="px-4 py-3 font-medium">
+                                        {q.sourceUrl ? (
+                                          <a
+                                            href={q.sourceUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="text-[#EA580C] hover:underline"
+                                          >
+                                            {q.supplierName}
+                                          </a>
+                                        ) : (
+                                          <span className="text-neutral-900">{q.supplierName}</span>
+                                        )}
+                                      </td>
+                                      <td className="px-4 py-3 text-neutral-700">
+                                        {q.offerItem ?? liq.lineItem.item}
+                                        {flagged && (
+                                          <span
+                                            title="This listing may be a different size or variant. Check the page before ordering."
+                                            className="ml-2 inline-block rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+                                          >
+                                            Check listing
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-neutral-900">
+                                        <div>{formatMoney(q.unitPrice, q.currency)}</div>
+                                        {approx && (
+                                          <div className="text-[10px] font-normal text-neutral-400">≈ {approx}</div>
+                                        )}
+                                      </td>
+                                      <td className="px-4 py-3 text-right">
+                                        <a
+                                          href={webRfqHref(liq.lineItem, q)}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
+                                        >
+                                          {q.contactEmail ? "Request quote" : "Open supplier site"}
+                                        </a>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {/* Suppliers that list the product but show no price */}
+                        {leads.length > 0 && (
+                          <div className="rounded-lg border border-neutral-200">
+                            <div className="border-b border-neutral-200 bg-neutral-50 px-4 py-2 text-[11px] font-medium text-neutral-600">
+                              More suppliers: price not shown
+                            </div>
+                            <ul className="divide-y divide-neutral-200">
+                              {leads.map((l, k) => (
+                                <li
+                                  key={`lead-${i}-${l.sourceUrl}-${k}`}
+                                  className="flex items-center justify-between gap-4 px-4 py-3 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <a
+                                      href={l.sourceUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="font-medium text-[#EA580C] hover:underline"
+                                    >
+                                      {l.supplierName}
+                                    </a>
+                                    <div className="truncate text-[11px] text-neutral-500">{l.productTitle}</div>
+                                  </div>
+                                  <a
+                                    href={webRfqHref(liq.lineItem, l)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
+                                  >
+                                    {l.contactEmail ? "Request quote" : "Open supplier site"}
+                                  </a>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </>
                     )}
                   </div>

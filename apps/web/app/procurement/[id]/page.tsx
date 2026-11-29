@@ -35,7 +35,10 @@ const STATUS_STYLES: Record<string, string> = {
 
 /** Mail link for a supplier found on the web (not registered). Same as in new/page.tsx.
  *  Falls back to their page when no email is known. */
-function webRfqHref(item: { item: string; quantity: number }, q: QuoteScore): string {
+function webRfqHref(
+  item: { item: string; quantity: number },
+  q: { supplierName: string; contactEmail?: string; sourceUrl?: string }
+): string {
   if (!q.contactEmail) return q.sourceUrl ?? "#";
   const subject = encodeURIComponent(`Request for quotation: ${item.item} x ${item.quantity}`);
   const body = encodeURIComponent(
