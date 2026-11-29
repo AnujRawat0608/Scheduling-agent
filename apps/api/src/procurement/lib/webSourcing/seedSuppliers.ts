@@ -69,7 +69,7 @@ async function scrapeMarkdown(url: string, signal: AbortSignal): Promise<string>
   const key = process.env.FIRECRAWL_API_KEY;
   if (!key) return "";
   // Check Firecrawl's docs for current field names.
-  const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+  const res = await fetch("https://api.firecrawl.dev/v2/scrape", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({ url, formats: ["markdown"], waitFor: 2000 }),

@@ -55,34 +55,42 @@ class FirecrawlSearch implements SearchProvider {
     excludeDomains?: string[]
   ): Promise<SearchHit[]> {
     const excluded = cleanDomains(excludeDomains);
-    const res = await fetch("https://api.firecrawl.dev/v1/search", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        query,
-        // Ask for a few extra when we are going to filter some out, so exclusions don't shrink the list.
-        limit: excluded.length > 0 ? Math.min(maxResults + 5, 20) : maxResults,
-        scrapeOptions: { formats: ["markdown"] },
-      }),
-      signal,
-    });
-    if (!res.ok) throw new Error(`Web search failed (${res.status})`);
+    const res = await fetch("https://api.firecrawl.dev/v2/search", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${this.apiKey}`,
+  },
+  body: JSON.stringify({
+    query,
+    limit: excluded.length > 0 ? Math.min(maxResults + 5, 20) : maxResults,
+    scrapeOptions: { formats: ["markdown"] },
+  }),
+  signal,
+});
+if (!res.ok) throw new Error(`Web search failed (${res.status})`);
 
-    const data = (await res.json()) as {
-      success?: boolean;
-      data?: Array<{ url: string; title?: string; description?: string; markdown?: string | null }>;
-    };
-    return (data.data ?? [])
-      .filter((r) => !isExcluded(r.url, excluded))
-      .slice(0, maxResults)
-      .map((r) => ({
-        url: r.url,
-        title: r.title ?? r.url,
-        text: r.markdown || r.description || "",
-      }));
+const data = (await res.json()) as {
+  success?: boolean;
+  data?: {
+    web?: Array<{
+      url?: string;
+      title?: string;
+      description?: string;
+      markdown?: string | null;
+      metadata?: { sourceURL?: string; title?: string };
+    }>;
+  };
+};
+return (data.data?.web ?? [])
+  .map((r) => ({ ...r, url: r.url ?? r.metadata?.sourceURL ?? "" }))
+  .filter((r) => r.url && !isExcluded(r.url, excluded))
+  .slice(0, maxResults)
+  .map((r) => ({
+    url: r.url,
+    title: r.title ?? r.metadata?.title ?? r.url,
+    text: r.markdown || r.description || "",
+  }));
   }
 }
 

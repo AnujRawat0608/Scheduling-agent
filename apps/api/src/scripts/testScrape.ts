@@ -10,7 +10,7 @@ async function main() {
 
   for (const url of urls) {
     try {
-      const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+      const res = await fetch("https://api.firecrawl.dev/v2/scrape", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.FIRECRAWL_API_KEY}` },
         body: JSON.stringify({ url, formats: ["markdown"], waitFor: 6000, onlyMainContent: false }),

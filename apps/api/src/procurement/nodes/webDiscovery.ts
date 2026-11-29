@@ -9,6 +9,11 @@ const normName = (s: string) =>
 /**
  * Adds web-found quotes next to the registered ones. A failure here must never break the
  * request: registered results are already in state, so errors are logged and skipped.
+ *
+ * - "both": registered quotes stay, web quotes are added (web suppliers that are really a
+ *   registered supplier are skipped).
+ * - "web": only web results are kept, so a "Web only" search never shows registered suppliers.
+ *   (If you prefer the old behaviour, change `base` to always be liq.quotes.)
  */
 export async function webDiscovery(state: ProcurementStateType) {
   const mode = state.request.sourceMode ?? "registered";
@@ -23,8 +28,10 @@ export async function webDiscovery(state: ProcurementStateType) {
         console.error(`[webDiscovery] "${liq.lineItem.item}" failed:`, err);
       }
 
+      const base = mode === "web" ? [] : liq.quotes;
+
       // Skip web results that are really a registered supplier we already have a quote from.
-      const known = new Set(liq.quotes.map((q) => normName(q.supplierName)));
+      const known = new Set(base.map((q) => normName(q.supplierName)));
       const fresh = web.quotes.filter((q) => !known.has(normName(q.supplierName)));
 
       // A lead is dropped if the supplier is registered or already has a priced quote.
@@ -34,7 +41,7 @@ export async function webDiscovery(state: ProcurementStateType) {
         return !known.has(n) && !priced.has(n);
       });
 
-      const quotes = [...liq.quotes, ...fresh];
+      const quotes = [...base, ...fresh];
       // hasMatch stays based on priced quotes only: scoring and plans need real prices.
       // The page shows leads separately, so an item with only leads is still displayed.
       return { ...liq, quotes, leads, hasMatch: quotes.length > 0 };
