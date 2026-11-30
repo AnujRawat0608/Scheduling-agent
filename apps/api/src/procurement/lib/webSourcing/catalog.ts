@@ -1,4 +1,4 @@
-import type { LineItem, SupplierQuote, SupplierLead } from "../../state.js";
+import type { LineItem, SupplierQuote, SupplierLead, QuoteFlag } from "../../state.js";
 import { DEFAULT_LEAD_TIME_DAYS } from "./extract.js";
 import { missingQualifier } from "./offerChecks.js";
 
@@ -18,12 +18,17 @@ import { missingQualifier } from "./offerChecks.js";
  * one is still used right away while a fresh copy loads in the background, so a search never
  * waits for a refresh. Only the very first load after a server start waits.
  *
- * Prices are "as of the last refresh", so keep the TTL in hours, not days.
+ * Prices and stock are "as of the last refresh", so keep the TTL in hours, not days.
+ *
+ * Out-of-stock products are kept in the catalogue and shown (flagged "out_of_stock", lower
+ * confidence) so the buyer still learns that the supplier sells the product. Set
+ * WEB_SHOW_OUT_OF_STOCK=off to leave them out of search results.
  */
 
 const DEBUG = process.env.WEB_DEBUG === "true";
 const TTL_MS = Number(process.env.WEB_CATALOG_TTL_MIN ?? 360) * 60_000;
 const LOAD_TIMEOUT_MS = Number(process.env.WEB_CATALOG_LOAD_TIMEOUT_MS ?? 30_000);
+const SHOW_OUT_OF_STOCK = process.env.WEB_SHOW_OUT_OF_STOCK !== "off";
 const MAX_PAGES = 10; // 10 pages of 100-250 products is far beyond a small supplier's catalogue
 
 export type CatalogPlatform = "shopify" | "woocommerce";
@@ -35,6 +40,8 @@ export type CatalogSeed = {
   country: string | null;
   currency: string | null;
   platform: CatalogPlatform;
+  /** Public sales/enquiry email, if the supplier shows one. Makes the "Request quote" button open an email. */
+  contactEmail?: string;
 };
 
 export type CatalogItem = {
@@ -42,6 +49,7 @@ export type CatalogItem = {
   url: string; // absolute
   price: number | null; // null = listed without a price
   currency: string | null;
+  inStock: boolean;
 };
 
 type CacheEntry = { at: number; items: CatalogItem[] };
@@ -53,6 +61,7 @@ const loading = new Map<string, Promise<CatalogItem[]>>(); // one load per site 
 const norm = (s: string) => s.toLowerCase().replace(/æ/g, "ae");
 
 // "HÆMNG1550", "XT-60" and "XT60" all split the same way: letter runs and digit runs.
+// "380KV" and "KV380" both become "380" and "kv".
 const toks = (s: string) =>
   (norm(s).match(/[a-z]+|\d+/g) ?? []).filter((t) => t.length >= 2 || /\d/.test(t));
 
@@ -76,16 +85,30 @@ const decode = (s: string) =>
     .replace(/&#0?39;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
     .replace(/&#8211;|&ndash;/g, "-")
-    .replace(/&#8243;|&#8217;/g, "'");
+    .replace(/&#8243;|&#8217;/g, "'")
+    .replace(/&#215;/g, "x");
 
+/**
+ * Fetches JSON. A failure is logged with the reason (so a store that has switched its API off is
+ * easy to spot) and returns null, which ends the page loop for that site.
+ */
 async function getJson<T>(url: string): Promise<T | null> {
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(LOAD_TIMEOUT_MS),
-    headers: { Accept: "application/json" },
-  });
-  if (!res.ok) return null;
-  return (await res.json()) as T;
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(LOAD_TIMEOUT_MS),
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) {
+      console.warn(`[catalog] ${url} returned HTTP ${res.status}`);
+      return null;
+    }
+    return (await res.json()) as T;
+  } catch (err) {
+    console.warn(`[catalog] ${url} failed:`, err instanceof Error ? err.message : err);
+    return null;
+  }
 }
 
 async function loadShopify(seed: CatalogSeed): Promise<CatalogItem[]> {
@@ -96,17 +119,23 @@ async function loadShopify(seed: CatalogSeed): Promise<CatalogItem[]> {
     if (batch.length === 0) break;
     for (const p of batch) {
       if (!p?.title || !p?.handle) continue;
-      // The price lives on the variants. Use the cheapest one that can be bought.
-      const prices = (p.variants ?? [])
-        .filter((v: any) => v.available !== false)
-        .map((v: any) => Number(v.price))
-        .filter((n: number) => Number.isFinite(n) && n > 0);
-      if (prices.length === 0 && (p.variants ?? []).length > 0) continue; // every variant is out of stock
+
+      // The price lives on the variants. In stock = at least one variant can be bought
+      // (a product with no variants at all is treated as in stock).
+      const variants: any[] = p.variants ?? [];
+      const toPrice = (v: any) => Number(v.price);
+      const valid = (n: number) => Number.isFinite(n) && n > 0;
+      const inStockPrices = variants.filter((v) => v.available !== false).map(toPrice).filter(valid);
+      const inStock = inStockPrices.length > 0 || variants.length === 0;
+      // Out of stock: still show the price (cheapest variant) so the buyer can compare.
+      const prices = inStock ? inStockPrices : variants.map(toPrice).filter(valid);
+
       items.push({
         title: decode(String(p.title)),
         url: `https://${seed.domain}/products/${p.handle}`,
         price: prices.length > 0 ? Math.min(...prices) : null,
         currency: seed.currency,
+        inStock,
       });
     }
     if (batch.length < 250) break;
@@ -121,8 +150,9 @@ async function loadWoo(seed: CatalogSeed): Promise<CatalogItem[]> {
       (await getJson<any[]>(`https://${seed.domain}/wp-json/wc/store/v1/products?per_page=100&page=${page}`)) ?? [];
     if (!Array.isArray(batch) || batch.length === 0) break;
     for (const p of batch) {
-      if (!p?.name || !p?.permalink || p.is_in_stock === false) continue;
+      if (!p?.name || !p?.permalink) continue;
       // Store API prices are integers in the currency's smallest unit (e.g. 164900 = 1649.00).
+      // `price` is the current price (the sale price when the product is on sale).
       const minor = Number(p.prices?.currency_minor_unit ?? 2);
       const raw = Number(p.prices?.price);
       const price = Number.isFinite(raw) && raw > 0 ? raw / 10 ** minor : null;
@@ -131,6 +161,7 @@ async function loadWoo(seed: CatalogSeed): Promise<CatalogItem[]> {
         url: String(p.permalink),
         price,
         currency: (p.prices?.currency_code as string | undefined) ?? seed.currency,
+        inStock: p.is_in_stock !== false,
       });
     }
     if (batch.length < 100) break;
@@ -141,7 +172,10 @@ async function loadWoo(seed: CatalogSeed): Promise<CatalogItem[]> {
 async function loadCatalog(seed: CatalogSeed): Promise<CatalogItem[]> {
   const started = Date.now();
   const items = seed.platform === "shopify" ? await loadShopify(seed) : await loadWoo(seed);
-  console.log(`[catalog] ${seed.domain}: loaded ${items.length} product(s) in ${Date.now() - started}ms`);
+  const outOfStock = items.filter((i) => !i.inStock).length;
+  console.log(
+    `[catalog] ${seed.domain}: loaded ${items.length} product(s) (${outOfStock} out of stock) in ${Date.now() - started}ms`
+  );
   return items;
 }
 
@@ -197,7 +231,12 @@ export type CatalogResult = { quotes: SupplierQuote[]; leads: SupplierLead[] };
 export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Promise<CatalogResult> {
   const items = await getCatalog(seed);
   const request = [lineItem.item, lineItem.specifications].filter(Boolean).join(" ");
-  const matches = items.filter((i) => titleMatches(request, i.title) && !missingQualifier(request, i.title));
+  const matches = items.filter(
+    (i) =>
+      titleMatches(request, i.title) &&
+      !missingQualifier(request, i.title) &&
+      (SHOW_OUT_OF_STOCK || i.inStock)
+  );
 
   if (DEBUG) console.log(`[catalog] ${seed.domain}: "${request}" -> ${matches.length} of ${items.length} product(s)`);
 
@@ -207,15 +246,20 @@ export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Prom
 
   for (const m of matches) {
     if (m.price == null) {
+      // Listed without a price. Only worth showing when it can actually be bought.
+      if (!m.inStock) continue;
       leads.push({
         supplierName: seed.name,
         productTitle: m.title,
         sourceUrl: m.url,
+        contactEmail: seed.contactEmail,
         confidence: 0.6,
         fetchedAt: now,
       });
       continue;
     }
+
+    const flags: QuoteFlag[] = m.inStock ? [] : ["out_of_stock"];
     quotes.push({
       supplierName: seed.name,
       supplierId: null,
@@ -239,8 +283,11 @@ export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Prom
       source: "web",
       sourceUrl: m.url,
       fetchedAt: now,
+      contactEmail: seed.contactEmail,
+      flags,
       // The price comes from the store's own data, not from a model reading page text.
-      confidence: 0.85,
+      // Out-of-stock listings rank lower.
+      confidence: m.inStock ? 0.85 : 0.5,
     });
   }
   return { quotes, leads };

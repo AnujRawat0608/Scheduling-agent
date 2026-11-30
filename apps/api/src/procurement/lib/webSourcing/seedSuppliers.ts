@@ -23,6 +23,7 @@ export type SeedSupplier = {
   currency: string | null; // currency the site prices in (needed for "shopify" sites)
   platform: CatalogPlatform | "scrape";
   catalogUrl?: string; // page to scrape, for "scrape" sites
+  contactEmail?: string;
 };
 
 const ALL_SEEDS: SeedSupplier[] = [
@@ -33,6 +34,21 @@ const ALL_SEEDS: SeedSupplier[] = [
     currency: "INR",
     platform: "shopify",
   },
+  {
+  domain: "vegadrones.in",   // or "vegadrones.in", whichever returned the JSON
+  name: "Vega Drones",
+  country: "India",
+  currency: "INR",
+  platform: "woocommerce",
+},
+
+{
+  domain: "quanteonworld.com",
+  name: "Quanteon World",
+  country: "India",
+  currency: "INR",
+  platform: "woocommerce",
+},
   {
     domain: "welkinrim.com",
     name: "Welkinrim Technologies",
