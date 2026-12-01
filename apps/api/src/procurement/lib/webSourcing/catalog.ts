@@ -29,9 +29,9 @@ const DEBUG = process.env.WEB_DEBUG === "true";
 const TTL_MS = Number(process.env.WEB_CATALOG_TTL_MIN ?? 360) * 60_000;
 const LOAD_TIMEOUT_MS = Number(process.env.WEB_CATALOG_LOAD_TIMEOUT_MS ?? 30_000);
 const SHOW_OUT_OF_STOCK = process.env.WEB_SHOW_OUT_OF_STOCK !== "off";
-const MAX_PAGES = 10; // 10 pages of 100-250 products is far beyond a small supplier's catalogue
+const MAX_PAGES = Number(process.env.WEB_CATALOG_MAX_PAGES ?? 30);
 
-export type CatalogPlatform = "shopify" | "woocommerce";
+export type CatalogPlatform = "shopify" | "woocommerce" | "manual";
 
 /** The part of a seed supplier the catalogue needs (kept here so this file imports nothing from seeds.ts). */
 export type CatalogSeed = {
@@ -42,6 +42,8 @@ export type CatalogSeed = {
   platform: CatalogPlatform;
   /** Public sales/enquiry email, if the supplier shows one. Makes the "Request quote" button open an email. */
   contactEmail?: string;
+  /** For platform "manual": the products to match against. Add `price` only if the supplier publishes one. */
+products?: { title: string; url: string; price?: number }[];
 };
 
 export type CatalogItem = {
@@ -169,9 +171,24 @@ async function loadWoo(seed: CatalogSeed): Promise<CatalogItem[]> {
   return items;
 }
 
+function loadManual(seed: CatalogSeed): CatalogItem[] {
+  return (seed.products ?? []).map((p) => ({
+    title: p.title,
+    url: p.url,
+    price: p.price ?? null,
+    currency: seed.currency,
+    inStock: true,
+  }));
+}
+
 async function loadCatalog(seed: CatalogSeed): Promise<CatalogItem[]> {
   const started = Date.now();
-  const items = seed.platform === "shopify" ? await loadShopify(seed) : await loadWoo(seed);
+  const items =
+    seed.platform === "manual"
+      ? loadManual(seed)
+      : seed.platform === "shopify"
+        ? await loadShopify(seed)
+        : await loadWoo(seed);
   const outOfStock = items.filter((i) => !i.inStock).length;
   console.log(
     `[catalog] ${seed.domain}: loaded ${items.length} product(s) (${outOfStock} out of stock) in ${Date.now() - started}ms`

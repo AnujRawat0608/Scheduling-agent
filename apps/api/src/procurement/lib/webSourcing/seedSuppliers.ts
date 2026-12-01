@@ -24,7 +24,39 @@ export type SeedSupplier = {
   platform: CatalogPlatform | "scrape";
   catalogUrl?: string; // page to scrape, for "scrape" sites
   contactEmail?: string;
+  products?: { title: string; url: string; price?: number }[];
 };
+
+const FLAMEBACK_PAGE = "https://www.flamebacktech.com/product-page/";
+const flamebackRows: [string, string][] = [
+  ["3115 KV 400 (12S) / KV 900 (6S) BLDC Drone Motor", "3115-kv-400-12s-kv-900-6s-bldc-drone-motor"],
+  ["10025 KV 110 BLDC Drone Motor", "10025-kv-110-bldc-drone-motor"],
+  ["3325 KV 380 BLDC Drone Motor", "3325-kv-380-bldc-drone-motor"],
+  ["8320 KV 120 BLDC Drone Motor", "8320-kv-120-bldc-drone-motor"],
+  ["8106 KV 100 BLDC Drone Motor", "8106-kv-100-bldc-drone-motor"],
+  ["6206 KV 300 BLDC Drone Motor", "6206-kv-300-bldc-drone-motor"],
+  ["5308 KV 380 BLDC Drone Motor", "5308-kv-380-bldc-drone-motor"],
+  ["3106 KV 500 BLDC Drone Motor", "3106-kv-500-bldc-drone-motor"],
+  ["2408 KV 2300 BLDC Drone Motor", "2408-kv-2300-bldc-drone-motor"],
+  ["2206 KV 1600 BLDC Drone Motor", "2206-kv-1600-bldc-drone-motor"],
+  ["1806 KV 3000 BLDC Drone Motor", "1806-kv-3000-bldc-drone-motor"],
+  ["1608 KV 3800 BLDC Drone Motor", "1608-kv-3800-bldc-drone-motor"],
+  ["1606 KV 3800 BLDC Drone Motor", "1606-kv-3800-bldc-drone-motor"],
+  ["2415 KV 850 / 1200 BLDC Drone Motor", "2415-bldc-drone-motor"],
+  ["3120 KV 500 / 1000 BLDC Drone Motor", "3120-bldc-drone-motor"],
+  ["4006 KV 320 / 380 BLDC Drone Motor", "4006-bldc-motor"],
+  ["6220 KV 120 / 150 BLDC Drone Motor", "6220-bldc-motor"],
+  ["4220 KV 400 / 600 BLDC Motor", "4220-kv-600-bldc-motor"],
+  ["2-4S 30A Electronic Speed Controller", "2-4s-30a-electronic-speed-controller"],
+  ["3-6S 45A Electronic Speed Controller", "3-6s-45a-electronic-speed-controller"],
+  ["3-8S 60A Electronic Speed Controller", "3-8s-60a-electronic-speed-controller"],
+  ["6-14S 80A Electronic Speed Controller", "6-14s-80a-electronic-speed-controller"],
+  ["Flameback Vector Tactical IMU", "flameback-vector-tactical-imu"],
+  ["FlameVector Tactical IMU (Fortified)", "flamevector-tactical-imu-fortified"],
+  ["3011 X8+ Foldable Propeller", "3011-x8-foldable-propeller"],
+  ["2480 X6+ Foldable Propeller", "2480-x6-foldable-propeller"],
+];
+const flamebackProducts = flamebackRows.map(([title, slug]) => ({ title, url: FLAMEBACK_PAGE + slug }));
 
 const ALL_SEEDS: SeedSupplier[] = [
   {
@@ -49,14 +81,43 @@ const ALL_SEEDS: SeedSupplier[] = [
   currency: "INR",
   platform: "woocommerce",
 },
-  {
+{
+  domain: "uavgarage.com",
+  name: "UAVGarage",
+  country: "India",
+  currency: "INR",
+  platform: "woocommerce",
+  contactEmail: "sales@uavgarage.com",
+},
+{
     domain: "welkinrim.com",
     name: "Welkinrim Technologies",
     country: null, // TODO: fill in once confirmed
     currency: null,
     platform: "scrape",
     catalogUrl: "https://www.welkinrim.com/products/haemng-3df7b444",
-  },
+},
+
+{
+  domain: "allient.com",
+  name: "Allient",
+  country: "USA",
+  currency: "USD",
+  platform: "woocommerce",
+},
+
+{
+  domain: "flamebacktech.com",
+  name: "Flameback Tech",
+  country: "India",
+  currency: "INR",
+  platform: "manual",
+  products: flamebackProducts,
+  contactEmail: "hello@flamebacktech.com",   // shown publicly on their site
+},
+
+
+  
 ];
 
 // WEB_SEEDS=off switches the seed list off (useful for comparing against the plain search).
