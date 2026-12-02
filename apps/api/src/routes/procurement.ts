@@ -9,6 +9,7 @@ import { procurers } from "../db/procurersSchema.js";
 import { eq, desc, and } from "drizzle-orm";
 import type { ProcurementRequest } from "../procurement/state.js";
 import { requireProcurerAuth } from "../agent/lib/procurerAuth.js";
+import { normalizeCountry } from "../procurement/lib/countryFilter.js";
 
 export const procurementRouter = Router();
 const graphPromise = buildProcurementGraph();
@@ -17,11 +18,34 @@ const PRIORITIES = ["balanced", "cheapest", "fastest"] as const;
 const SOURCE_MODES = ["registered", "both", "web"] as const;
 const REJECT_CATEGORIES = ["price", "risk", "lead_time", "supplier", "other"] as const;
 const MAX_TEXT_LENGTH = 20_000;
+const MAX_COUNTRIES = 20;
+const MAX_COUNTRY_LENGTH = 80;
 
 function summarizeItems(lineItems: { item: string }[]): string {
   if (lineItems.length === 0) return "No items";
   if (lineItems.length === 1) return lineItems[0].item;
   return `${lineItems[0].item} +${lineItems.length - 1} more`;
+}
+
+/**
+ * Cleans the country filter from the request body.
+ * Returns canonical, de-duplicated names, or an error message for a malformed value.
+ * Empty / missing = worldwide.
+ */
+function parseCountries(raw: unknown): { countries: string[] } | { error: string } {
+  if (raw === undefined || raw === null) return { countries: [] };
+  if (!Array.isArray(raw)) return { error: "countries must be a list of country names." };
+  if (raw.length > MAX_COUNTRIES) return { error: `Choose at most ${MAX_COUNTRIES} countries.` };
+
+  const out = new Set<string>();
+  for (const c of raw) {
+    if (typeof c !== "string" || c.length > MAX_COUNTRY_LENGTH) {
+      return { error: "Each country must be a short text value." };
+    }
+    const canonical = normalizeCountry(c);
+    if (canonical) out.add(canonical);
+  }
+  return { countries: [...out] };
 }
 
 /** True if a date-only string (YYYY-MM-DD) is before today. Unparseable values return false. */
@@ -72,11 +96,12 @@ procurementRouter.post("/procurement", requireProcurerAuth, async (req, res) => 
   try {
     // NOTE: a destinationCountry in the body is deliberately ignored. The destination is
     // always the logged-in buyer's own country, read from their account below.
-    const { text, useRiskAnalysis, priority, sourceMode } = req.body as {
+    const { text, useRiskAnalysis, priority, sourceMode,countries: rawCountries } = req.body as {
       text: string;
       useRiskAnalysis?: boolean;
       priority?: string;
       sourceMode?: string;
+      countries?: unknown;
     };
 
     // Identity comes from the login token, never from the form.
@@ -99,6 +124,12 @@ procurementRouter.post("/procurement", requireProcurerAuth, async (req, res) => 
         error: "Web search isn't set up on the server (TAVILY_API_KEY is missing). Choose 'Registered suppliers' for now.",
       });
     }
+
+    const parsedCountries = parseCountries(rawCountries);
+if ("error" in parsedCountries) {
+  return res.status(400).json({ error: parsedCountries.error });
+}
+const countries = parsedCountries.countries;
 
     const extracted = await extractProcurementRequest(text);
 
@@ -136,6 +167,7 @@ procurementRouter.post("/procurement", requireProcurerAuth, async (req, res) => 
       priority: safePriority,
       sourceMode: safeSourceMode,
       destinationCountry,
+      countries,
     };
 
     const threadId = randomUUID();

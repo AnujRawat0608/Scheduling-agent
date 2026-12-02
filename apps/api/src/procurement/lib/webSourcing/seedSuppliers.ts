@@ -1,6 +1,7 @@
 import type { LineItem, SupplierQuote, SupplierLead } from "../../state.js";
 import { extractOffersFromHit } from "./extract.js";
 import { searchCatalog, warmCatalogs, type CatalogPlatform } from "./catalog.js";
+import { matchesCountries } from "./countryFilter.js";
 
 /**
  * Curated supplier sites that are always checked for web searches, on top of the general search.
@@ -73,6 +74,20 @@ const ALL_SEEDS: SeedSupplier[] = [
   currency: "INR",
   platform: "woocommerce",
 },
+{
+  domain: "kdedirect.com",
+  name: "KDE Direct",
+  country: "USA",
+  currency: "USD",
+  platform: "shopify",
+},
+{
+  domain: "modalai.com",
+  name: "ModalAI",
+  country: "USA",
+  currency: "USD",
+  platform: "shopify",
+},
 
 {
   domain: "quanteonworld.com",
@@ -92,8 +107,8 @@ const ALL_SEEDS: SeedSupplier[] = [
 {
     domain: "welkinrim.com",
     name: "Welkinrim Technologies",
-    country: null, // TODO: fill in once confirmed
-    currency: null,
+    country: "India", // TODO: fill in once confirmed
+    currency: "INR", // TODO: fill in once confirmed
     platform: "scrape",
     catalogUrl: "https://www.welkinrim.com/products/haemng-3df7b444",
 },
@@ -104,6 +119,14 @@ const ALL_SEEDS: SeedSupplier[] = [
   country: "USA",
   currency: "USD",
   platform: "woocommerce",
+},
+{
+domain: "nwblue.com", //NDA Compliant
+  name: "NW Blue",
+  country: "USA",
+  currency: "USD",
+  platform: "shopify",
+
 },
 
 {
@@ -169,9 +192,10 @@ async function scrapeSeed(seed: SeedSupplier, lineItem: LineItem, signal: AbortS
 
   const { quotes, leads } = await extractOffersFromHit(lineItem, { url, title: seed.name, text });
   // Use the name from our own list so the same supplier is never shown under two spellings.
+    // Use the name from our own list so the same supplier is never shown under two spellings.
   return {
     quotes: quotes.map((q) => ({ ...q, supplierName: seed.name, supplierCountry: seed.country })),
-    leads: leads.map((l) => ({ ...l, supplierName: seed.name })),
+    leads: leads.map((l) => ({ ...l, supplierName: seed.name, supplierCountry: seed.country })),
   };
 }
 
@@ -180,4 +204,9 @@ async function scrapeSeed(seed: SeedSupplier, lineItem: LineItem, signal: AbortS
 export async function searchSeed(seed: SeedSupplier, lineItem: LineItem, signal: AbortSignal): Promise<SeedResult> {
   if (seed.platform === "scrape") return scrapeSeed(seed, lineItem, signal);
   return searchCatalog({ ...seed, platform: seed.platform }, lineItem);
+}
+
+/** Seeds to search for this request. No countries selected = all seeds. */
+export function seedsForCountries(countries: string[]): SeedSupplier[] {
+  return countries.length === 0 ? SEEDS : SEEDS.filter((s) => matchesCountries(s.country, countries));
 }

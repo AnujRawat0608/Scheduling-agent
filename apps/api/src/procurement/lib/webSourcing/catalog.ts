@@ -267,6 +267,7 @@ export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Prom
       if (!m.inStock) continue;
       leads.push({
         supplierName: seed.name,
+        supplierCountry: seed.country,
         productTitle: m.title,
         sourceUrl: m.url,
         contactEmail: seed.contactEmail,

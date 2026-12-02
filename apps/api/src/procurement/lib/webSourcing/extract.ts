@@ -3,6 +3,9 @@ import { z } from "zod";
 import type { LineItem, SupplierQuote, SupplierLead, QuoteFlag } from "../../state.js";
 import type { SearchHit } from "./search.js";
 import { looksUsedOrRefurbished, missingQualifier } from "./offerChecks.js";
+import { normalizeCountry, countryFromUrl, countryMentionedIn } from "../countryFilter.js";
+
+const hostCountry = new Map<string, string>(); // site -> country, so other pages of the same site reuse it
 
 // Keep prompts small: big pages + parallel calls hit the provider's tokens-per-minute limit,
 // which shows up as long retry waits and timeouts.
@@ -32,6 +35,13 @@ const OfferSchema = z.object({
     .string()
     .describe("A short VERBATIM line copied from the page that contains the product name and, when there is one, its price"),
   contactEmail: z.string().nullable().describe("Sales or contact email shown on the page, otherwise null"),
+ supplierCountry: z
+  .string()
+  .nullable()
+  .describe(
+    "Country where the SELLER is based, from an address, phone code or about text on the page. For marketplaces (Amazon, Alibaba, eBay) use the seller's location, not the marketplace's. Null if the page doesn't say. Never guess."
+  ),
+
 });
 
 const PageExtraction = z.object({
@@ -286,6 +296,7 @@ Rules:
 - Only return NEW items. Skip used, renewed, refurbished, open-box or "like new" listings and marketplace used offers.
 - Respect the form factor and variant: a full-size SD/SDXC card is not a microSD card, and "Plus", "Pro", "Max" or "Mini" models are different products. Use match "no" when the listing differs in these words.
 - evidence must be the full line from the page containing the product name and, when there is one, the price (at least 15 characters), not just the number.
+- supplierCountry: only when the page states where the seller is based. Otherwise null.
 `,
     },
     {
@@ -355,6 +366,15 @@ const missingModelToken = (title: string) => {
     // Only keep an email that is literally on the page.
     const email = o.contactEmail?.trim();
     const contactEmail = email && lowerPage.includes(email.toLowerCase()) ? email : undefined;
+    // Trust the model's country only if the page literally names it; else fall back to the domain (.in, .de ...),
+// then to a country already found on another page of this site.
+const claimed = o.supplierCountry ? normalizeCountry(o.supplierCountry) : null;
+const supplierCountry =
+  (claimed && countryMentionedIn(fullText, claimed) ? claimed : null) ??
+  countryFromUrl(hit.url) ??
+  hostCountry.get(host) ??
+  null;
+if (supplierCountry) hostCountry.set(host, supplierCountry);
 
     // No price on the page: keep it as a lead, but only if the product title really is on the page
     // and it is the right variant (there is no price to double check, so be strict here).
@@ -374,6 +394,7 @@ const missingModelToken = (title: string) => {
       }
       leads.push({
         supplierName: o.supplierName.trim() || host,
+        supplierCountry: o.supplierCountry,
         productTitle: o.productTitle,
         sourceUrl: hit.url,
         contactEmail,
@@ -427,6 +448,7 @@ const missingModelToken = (title: string) => {
       supplierName: o.supplierName.trim() || host,
       supplierId: null,
       supplierRegion: null, // left null on purpose: region drives the risk lookup for registered suppliers
+      supplierCountry: o.supplierCountry,
       offerItem: o.productTitle,
       unitPrice: price,
       currency,

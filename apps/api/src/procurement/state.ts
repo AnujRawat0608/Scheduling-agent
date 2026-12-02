@@ -1,5 +1,6 @@
 import { Annotation } from "@langchain/langgraph";
 
+
 export interface LineItem {
   item: string;
   quantity: number;
@@ -55,6 +56,7 @@ export interface SupplierLead {
   contactEmail?: string;
   confidence: number;
   fetchedAt: string;
+  supplierCountry?: string | null; // NEW: full country name, e.g. "China". Used by the route risk check.
 }
 
 export interface PricingBreakdown {
@@ -120,6 +122,7 @@ export interface ProcurementRequest {
   priority?: "balanced" | "cheapest" | "fastest";
   sourceMode?: SourceMode;  // undefined = "registered"
   destinationCountry?: string; // NEW: buyer's delivery country, set from the form or buyer profile (not parsed from the prompt)
+  countries?: string[]; // canonical names, e.g. ["India", "United States"]. Empty or missing = worldwide.
 }
 
 /** Result of creating/sending the RFQ to one supplier after the plan was approved. */
@@ -219,3 +222,4 @@ export const ProcurementState = Annotation.Root({
 export type ProcurementStateType = typeof ProcurementState.State;
 
 export const APPROVAL_THRESHOLD = 100_000;
+

@@ -50,6 +50,9 @@ type SubmittedRequest = {
   scope: SearchScope;
   useRisk: boolean;
   fileName?: string;
+  // Optional so summaries saved in sessionStorage before this field existed still load.
+  // Empty or missing = worldwide.
+  countries?: string[];
 };
 
 const MAX_FILE_BYTES = 200 * 1024; // 200 KB is plenty for a CSV/TXT BOM (Excel files have their own 5 MB limit)
@@ -197,6 +200,8 @@ function NewProcurementInner() {
   const [useRiskAnalysis, setUseRiskAnalysis] = useState(false);
   const [priority, setPriority] = useState<Priority>("balanced");
   const [scope, setScope] = useState<SearchScope>("registered");
+  // Supplier country filter. Empty = worldwide (no filtering).
+  const [countries, setCountries] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // The buyer's own account. Their country is the delivery destination for route risk
@@ -220,6 +225,9 @@ function NewProcurementInner() {
 
   // The prompt the buyer sent, shown above the results.
   const [submitted, setSubmitted] = useState<SubmittedRequest | null>(null);
+
+  // The country filter that was used for the request being shown (not the one currently in the form).
+  const filterCountries = submitted?.countries ?? [];
 
   // Clear the summary when there is no task; restore it after a refresh or when coming back.
   useEffect(() => {
@@ -385,13 +393,15 @@ function NewProcurementInner() {
       text: text.trim(),
       priority,
       scope,
+      countries,
       useRisk: useRiskAnalysis,
       fileName: attachedFile?.name,
     };
 
     // No requester email or country here: the server reads both from the buyer's account.
+    // `countries` is the SUPPLIER country filter (empty = worldwide), not the delivery country.
     create.mutate(
-      { text: requestText, useRiskAnalysis, priority, sourceMode: scope },
+      { text: requestText, useRiskAnalysis, priority, sourceMode: scope, countries },
       {
         onSuccess: (res) => {
           setSubmitted(summary);
@@ -412,10 +422,12 @@ function NewProcurementInner() {
     setText(submitted.text);
     setPriority(submitted.priority);
     setScope(submitted.scope);
+    setCountries(submitted.countries ?? []); // ?? [] covers summaries saved before this field existed
     setUseRiskAnalysis(submitted.useRisk);
   }
 
-  /** Clear the form and the results panel. This is the only way (besides sending a new prompt) the results go away. */
+  /** Clear the form and the results panel. This is the only way (besides sending a new prompt) the results go away.
+   *  The country filter is kept on purpose, so a buyer searching one region doesn't have to re-pick it every time. */
   function handleNewRequest() {
     setText("");
     setAttachedFile(null);
@@ -613,9 +625,14 @@ function NewProcurementInner() {
             <option value="web">Web only</option>
           </SelectField>
 
-          {scope !== "registered" && (
+          {/* Where the SUPPLIER is based. Nothing selected = worldwide. Works for every Search option. */}
+          <CountryMultiSelect value={countries} onChange={setCountries} />
+
+          {(scope !== "registered" || countries.length > 0) && (
             <span className="rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
-              Web results are unverified and slower to load. Confirm prices with the supplier.
+              {scope !== "registered" &&
+                "Web results are unverified and slower to load. Confirm prices with the supplier. "}
+              {countries.length > 0 && "Suppliers whose country can't be confirmed are hidden."}
             </span>
           )}
         </div>
@@ -720,6 +737,7 @@ function NewProcurementInner() {
                 )}
                 <p className="mt-1 text-[11px] text-neutral-500">
                   Prioritise: {submitted.priority} · Search: {submitted.scope}
+                  {filterCountries.length > 0 && ` · From: ${filterCountries.join(", ")}`}
                   {submitted.useRisk && " · Risk analysis on"}
                   {submitted.fileName && ` · ${submitted.fileName}`}
                 </p>
@@ -974,7 +992,9 @@ function NewProcurementInner() {
                       <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                         {isProcessing
                           ? "Finding suppliers for your request."
-                          : "No supplier found for this item please try searching using web."}
+                          : filterCountries.length > 0
+                            ? `No supplier found in ${filterCountries.join(", ")}. Try removing the country filter or adding more countries.`
+                            : "No supplier found for this item please try searching using web."}
                       </p>
                     ) : (
                       <>
@@ -1079,6 +1099,13 @@ function NewProcurementInner() {
                                           </a>
                                         ) : (
                                           <span className="text-neutral-900">{q.supplierName}</span>
+                                        )}
+
+                                        {/* Where the supplier is based, so buyers can see why it passed the filter */}
+                                        {q.supplierCountry && (
+                                          <div className="mt-0.5 text-[10px] font-normal text-neutral-400">
+                                            {q.supplierCountry}
+                                          </div>
                                         )}
 
                                         {/* The listing the supplier actually offered */}
@@ -1328,6 +1355,13 @@ function NewProcurementInner() {
                                           </a>
                                         ) : (
                                           <span className="text-neutral-900">{q.supplierName}</span>
+                                        )}
+
+                                        {/* Where the supplier is based, so buyers can see why it passed the filter */}
+                                        {q.supplierCountry && (
+                                          <div className="mt-0.5 text-[10px] font-normal text-neutral-400">
+                                            {q.supplierCountry}
+                                          </div>
                                         )}
                                       </td>
 
@@ -1609,5 +1643,96 @@ function SourceTab({
     >
       {label}
     </button>
+  );
+}
+
+/** Multi-select for the supplier's country. Nothing selected = worldwide. */
+function CountryMultiSelect({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  // Start each opening with an empty search box.
+  useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
+
+  const toggle = (c: string) => onChange(value.includes(c) ? value.filter((x) => x !== c) : [...value, c]);
+
+  const q = query.trim().toLowerCase();
+  const options = q
+    ? COUNTRIES.filter((c) => c.toLowerCase().includes(q))
+    : [...value, ...COUNTRIES.filter((c) => !value.includes(c))]; // selected ones first
+
+  const label = value.length === 0 ? "Worldwide" : value.length <= 2 ? value.join(", ") : `${value.length} countries`;
+
+  return (
+    <div ref={ref} className="relative flex items-center gap-2 text-xs font-medium text-neutral-600">
+      Supplier from
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="relative flex h-8 min-w-[130px] max-w-[220px] cursor-pointer items-center rounded-lg border border-neutral-200 bg-white pl-3 pr-8 text-left text-xs font-medium text-neutral-900 shadow-sm outline-none transition hover:border-neutral-300 focus:border-[#EA580C] focus:ring-2 focus:ring-[#EA580C]/20"
+      >
+        <span className="truncate">{label}</span>
+        <ChevronDown size={14} className="absolute right-2.5 text-neutral-400" aria-hidden />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-10 z-20 w-64 rounded-lg border border-neutral-200 bg-white p-2 shadow-lg">
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search countries…"
+            aria-label="Search countries"
+            className="mb-2 h-8 w-full rounded-md border border-neutral-200 px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
+          />
+          <ul className="max-h-56 overflow-y-auto" role="listbox" aria-multiselectable>
+            {options.map((c) => (
+              <li key={c}>
+                <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs text-neutral-800 hover:bg-neutral-50">
+                  <input
+                    type="checkbox"
+                    checked={value.includes(c)}
+                    onChange={() => toggle(c)}
+                    className="h-3.5 w-3.5 cursor-pointer accent-[#EA580C]"
+                  />
+                  {c}
+                </label>
+              </li>
+            ))}
+            {options.length === 0 && <li className="px-2 py-1.5 text-xs text-neutral-400">No match</li>}
+          </ul>
+          <div className="mt-2 flex items-center justify-between border-t border-neutral-100 pt-2 text-[11px]">
+            <span className="text-neutral-400">{value.length === 0 ? "Worldwide" : `${value.length} selected`}</span>
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              disabled={value.length === 0}
+              className="font-medium text-neutral-500 hover:text-neutral-800 disabled:opacity-40"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

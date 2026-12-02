@@ -1,7 +1,8 @@
 import type { LineItem, SupplierQuote, SupplierLead } from "../../state.js";
 import { getSearchProvider, type SearchHit } from "./search.js";
 import { extractOffersFromHit } from "./extract.js";
-import { SEEDS, searchSeed, type SeedResult } from "./seedSuppliers.js";
+import { SEEDS, searchSeed, seedsForCountries, type SeedResult } from "./seedSuppliers.js";
+import { applyCountryFilter } from "../countryFilter.js";
 
 const MAX_PAGES = Number(process.env.WEB_MAX_PAGES ?? 8);
 const CONCURRENCY = Number(process.env.WEB_CONCURRENCY ?? 2);
@@ -13,13 +14,11 @@ const MAX_LEADS_PER_ITEM = Number(process.env.WEB_MAX_LEADS_PER_ITEM ?? 8);
 const MAX_PER_HOST = Number(process.env.WEB_MAX_PER_HOST ?? 3);
 // A second search runs when the first one finds fewer valid quotes than this.
 const MIN_QUOTES = Number(process.env.WEB_MIN_QUOTES ?? 3);
-// Added to the search queries so results lean towards suppliers in the buyer's region (e.g. "India").
+// Used in the search queries when the buyer picked NO country, so results lean towards a default region
+// (e.g. "India"). When the buyer picks countries, those are used instead.
 const REGION = (process.env.WEB_REGION ?? "").trim();
 
 const GENERAL_SEARCH = process.env.WEB_GENERAL_SEARCH !== "off";
-
-// in discoverWebQuotes, replace:  const provider = getSearchProvider();
-const provider = GENERAL_SEARCH ? getSearchProvider() : null;
 
 // Optional: sites that should never be searched, comma separated (e.g. "pinterest.com,quora.com").
 const EXCLUDE_DOMAINS = (process.env.WEB_EXCLUDE_DOMAINS ?? "")
@@ -35,6 +34,7 @@ const PRICE_LIKE =
   /[$€£₹]|\b(?:rs|inr)\.?\s?\d|\b(usd|inr|eur|gbp|aud|cad)\b|\bprice\b|\b(?:get|request)(?: a)? quote\b|\bmoq\b|\bin stock\b/i;
 
 type Found = { quotes: SupplierQuote[]; leads: SupplierLead[] };
+type Provider = NonNullable<ReturnType<typeof getSearchProvider>>;
 
 /**
  * Runs `fn` with an AbortSignal that fires after `ms`. On timeout the underlying request is
@@ -82,20 +82,70 @@ async function readHits(lineItem: LineItem, hits: SearchHit[]): Promise<Found> {
       if (r.status === "fulfilled") {
         quotes.push(...r.value.quotes);
         leads.push(...r.value.leads);
-      } else if (GENERAL_SEARCH) {
-  console.warn("[webSourcing] No search API key set ...");
-}
+      } else {
+        console.warn(
+          `[webSourcing] could not read ${batch[idx].url}:`,
+          r.reason instanceof Error ? r.reason.message : r.reason
+        );
+      }
     });
   }
   return { quotes, leads };
 }
 
-/** Searches every curated seed site at the same time. One failing site never affects the others. */
-async function runSeeds(lineItem: LineItem): Promise<Found> {
-  if (SEEDS.length === 0) return { quotes: [], leads: [] };
+/**
+ * Runs the general web search once per selected country, so one country can't dominate the results.
+ * With no country selected it runs a single search using WEB_REGION (or nothing) as before.
+ * The page budget (MAX_PAGES) is split across the countries so cost stays about the same.
+ * A failing search is logged and skipped; this never throws.
+ */
+async function searchAcross(
+  provider: Provider,
+  makeQuery: (region: string) => string,
+  countries: string[],
+  exclude: string[],
+  label: string
+): Promise<SearchHit[]> {
+  const regions = countries.length > 0 ? countries : [REGION];
+  const perRegion = Math.max(3, Math.ceil(MAX_PAGES / regions.length));
 
   const settled = await Promise.allSettled(
-    SEEDS.map((seed) =>
+    regions.map((region) =>
+      withTimeout(
+        (signal) =>
+          provider.search(makeQuery(region).replace(/\s+/g, " ").trim(), perRegion, signal, exclude),
+        STEP_TIMEOUT_MS * 2,
+        `${label} (${region || "worldwide"})`
+      )
+    )
+  );
+
+  const seen = new Set<string>();
+  const out: SearchHit[] = [];
+  settled.forEach((r, i) => {
+    if (r.status === "fulfilled") {
+      for (const hit of r.value) {
+        if (seen.has(hit.url)) continue;
+        seen.add(hit.url);
+        out.push(hit);
+      }
+    } else {
+      console.warn(
+        `[webSourcing] ${label} failed for ${regions[i] || "worldwide"}:`,
+        r.reason instanceof Error ? r.reason.message : r.reason
+      );
+    }
+  });
+  return out;
+}
+
+/** Searches the curated seed sites (only those in the selected countries) at the same time. One failing site never affects the others. */
+async function runSeeds(lineItem: LineItem, countries: string[]): Promise<Found> {
+  const seeds = seedsForCountries(countries);
+  if (seeds.length === 0) return { quotes: [], leads: [] };
+
+  const settled = await Promise.allSettled(
+    seeds.map((seed) =>
       withTimeout((signal) => searchSeed(seed, lineItem, signal), STEP_TIMEOUT_MS * 2, `seed ${seed.domain}`)
     )
   );
@@ -106,11 +156,11 @@ async function runSeeds(lineItem: LineItem): Promise<Found> {
       out.quotes.push(...r.value.quotes);
       out.leads.push(...r.value.leads);
       console.log(
-        `[webSourcing] seed ${SEEDS[i].domain}: ${r.value.quotes.length} quote(s), ${r.value.leads.length} lead(s)`
+        `[webSourcing] seed ${seeds[i].domain}: ${r.value.quotes.length} quote(s), ${r.value.leads.length} lead(s)`
       );
     } else {
       console.warn(
-        `[webSourcing] seed ${SEEDS[i].domain} failed:`,
+        `[webSourcing] seed ${seeds[i].domain} failed:`,
         r.reason instanceof Error ? r.reason.message : r.reason
       );
     }
@@ -123,48 +173,48 @@ async function runSeeds(lineItem: LineItem): Promise<Found> {
  * Returns validated, unverified quotes (a price was found) and leads (the product is listed but
  * the price is on request). Never throws for a bad page: failures on single pages are skipped.
  *
- * Sources, all run for every item:
- *  1. Curated seed sites (seeds.ts), searched directly and in parallel with the general search.
- *  2. A general web search.
- *  3. When fewer than MIN_QUOTES quotes were found, a second seller-oriented search WITHOUT the
- *     sites already read, to reach retailers and distributors. Its results are ADDED.
+ * `countries` is the buyer's supplier-country filter. Empty = worldwide (nothing is filtered).
+ * When set:
+ *  - only seed sites in those countries are searched,
+ *  - the general search runs once per country,
+ *  - quotes and leads whose supplier country is not in the list (or unknown) are dropped
+ *    BEFORE the per-site and per-item limits, so out-of-country results never use up the slots.
  *
- * The search timeout is doubled because several providers can run one after another
- * (each has its own limit inside SequentialSearch).
+ * Sources, all run for every item:
+ *  1. Curated seed sites (seedSuppliers.ts), searched directly and in parallel with the general search.
+ *  2. A general web search.
+ *  3. When fewer than MIN_QUOTES (in-country) quotes were found, a second seller-oriented search
+ *     WITHOUT the sites already read, to reach retailers and distributors. Its results are ADDED.
  */
-export async function discoverWebQuotes(lineItem: LineItem): Promise<Found> {
-  const provider = getSearchProvider();
+export async function discoverWebQuotes(lineItem: LineItem, countries: string[] = []): Promise<Found> {
+  const provider = GENERAL_SEARCH ? getSearchProvider() : null;
   const base = [lineItem.item, lineItem.specifications].filter(Boolean).join(" ");
 
-  // Seeds start right away and run while the general search is in progress.
-  const seedPromise = runSeeds(lineItem);
+  /** Country filter. No-op when no country is selected. */
+  const keep = <T extends { supplierCountry?: string | null }>(items: T[]): T[] =>
+    applyCountryFilter(items, countries);
 
-  const quotes: SupplierQuote[] = [];
-  const leads: SupplierLead[] = [];
+  // Seeds start right away and run while the general search is in progress.
+  const seedPromise = runSeeds(lineItem, countries);
 
   // Pass 1. If the search itself fails, carry on with no hits so the seeds and pass 2 can still contribute.
   let hits1: SearchHit[] = [];
   if (provider) {
-    try {
-      hits1 = await withTimeout(
-        (signal) =>
-          provider.search(`${base} buy price ${REGION}`.trim(), MAX_PAGES, signal, EXCLUDE_DOMAINS),
-        STEP_TIMEOUT_MS * 2,
-        "web search"
-      );
-    } catch (err) {
-      console.warn("[webSourcing] first search failed:", err instanceof Error ? err.message : err);
-    }
-  } else {
+    hits1 = await searchAcross(provider, (region) => `${base} buy price ${region}`, countries, EXCLUDE_DOMAINS, "web search");
+  } else if (GENERAL_SEARCH) {
     console.warn("[webSourcing] No search API key set (FIRECRAWL_API_KEY or TAVILY_API_KEY); using seed sites only.");
   }
   const pass1 = await readHits(lineItem, hits1);
-  quotes.push(...pass1.quotes);
-  leads.push(...pass1.leads);
-
   const seeded = await seedPromise;
-  quotes.push(...seeded.quotes);
-  leads.push(...seeded.leads);
+
+  const beforeFilter = pass1.quotes.length + seeded.quotes.length;
+  let quotes: SupplierQuote[] = keep([...pass1.quotes, ...seeded.quotes]);
+  let leads: SupplierLead[] = keep([...pass1.leads, ...seeded.leads]);
+  if (countries.length > 0) {
+    console.log(
+      `[webSourcing] "${lineItem.item}": country filter [${countries.join(", ")}] kept ${quotes.length} of ${beforeFilter} quote(s)`
+    );
+  }
 
   // Pass 2: only when there are still fewer than MIN_QUOTES. Skips every site already read.
   if (provider && quotes.length < MIN_QUOTES) {
@@ -172,25 +222,19 @@ export async function discoverWebQuotes(lineItem: LineItem): Promise<Found> {
     console.log(
       `[webSourcing] "${lineItem.item}": only ${quotes.length} quote(s), searching again without ${tried.join(", ") || "any site"}`
     );
-    try {
-      const hits2 = await withTimeout(
-        (signal) =>
-          provider.search(`${base} ${REGION} distributor in stock`.replace(/\s+/g, " ").trim(), MAX_PAGES, signal, [
-            ...EXCLUDE_DOMAINS,
-            ...tried,
-          ]),
-        STEP_TIMEOUT_MS * 2,
-        "web search (second pass)"
-      );
-      const pass2 = await readHits(
-        lineItem,
-        hits2.filter((h) => !tried.includes(hostOf(h.url)))
-      );
-      quotes.push(...pass2.quotes); // add to the earlier results, don't replace them
-      leads.push(...pass2.leads);
-    } catch (err) {
-      console.warn("[webSourcing] second search failed:", err instanceof Error ? err.message : err);
-    }
+    const hits2 = await searchAcross(
+      provider,
+      (region) => `${base} ${region} distributor in stock`,
+      countries,
+      [...EXCLUDE_DOMAINS, ...tried],
+      "web search (second pass)"
+    );
+    const pass2 = await readHits(
+      lineItem,
+      hits2.filter((h) => !tried.includes(hostOf(h.url)))
+    );
+    quotes = keep([...quotes, ...pass2.quotes]); // add to the earlier results, don't replace them
+    leads = keep([...leads, ...pass2.leads]);
   }
 
   console.log(

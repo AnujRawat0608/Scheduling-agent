@@ -10,6 +10,7 @@ import type {
   LineItem,
 } from "../state.js";
 import { logPriceObservations } from "../../db/logPriceObservations.js";
+import { applyCountryFilter } from "../lib/countryFilter.js";
 
 
 const MAX_COMBINATIONS = 5000; // safety cap — see note below buildAllPlans
@@ -237,14 +238,28 @@ export async function compareQuotes(state: ProcurementStateType) {
   const requested = state.request?.priority as Priority | undefined;
   const weights = (requested && WEIGHT_PRESETS[requested]) || WEIGHT_PRESETS.balanced;
 
-  const scored = scoreAllLineItems(state.lineItemQuotes, rates, { daysUntilDeadline, weights });
-void logPriceObservations(state.taskId, scored.map((l) => ({ ...l, scoredQuotes: l.scoredQuotes.filter(isVerifiedQuote) }))); // fire-and-forget, never throws
-   // A lead (a web supplier that lists the product but shows no price) is not a priced match,
+  // Last line of defence: nothing from outside the selected countries can reach scoring, plans or RFQs,
+  // whichever path it came from. No countries selected = untouched.
+  const countries = state.request?.countries ?? [];
+  const lineItemQuotes: LineItemQuotes[] =
+    countries.length === 0
+      ? state.lineItemQuotes
+      : state.lineItemQuotes.map((liq) => ({
+          ...liq,
+          quotes: applyCountryFilter(liq.quotes, countries),
+          leads: liq.leads ? applyCountryFilter(liq.leads, countries) : liq.leads,
+        }));
+
+  const scored = scoreAllLineItems(lineItemQuotes, rates, { daysUntilDeadline, weights });
+  void logPriceObservations(state.taskId, scored.map((l) => ({ ...l, scoredQuotes: l.scoredQuotes.filter(isVerifiedQuote) }))); // fire-and-forget, never throws
+
+  // A lead (a web supplier that lists the product but shows no price) is not a priced match,
   // but it is still a result the buyer can act on, so it must not turn the request into "failed".
   const anyMatch = scored.some((liq) => liq.hasMatch || (liq.leads?.length ?? 0) > 0);
 
   if (!anyMatch) {
     const mode = state.request?.sourceMode ?? "registered";
+    const where = countries.length > 0 ? ` in ${countries.join(", ")}` : "";
     return {
       lineItemQuotes: scored,
       recommendedPlan: null,
@@ -252,14 +267,14 @@ void logPriceObservations(state.taskId, scored.map((l) => ({ ...l, scoredQuotes:
       status: "failed" as const,
       failureReason:
         mode === "registered"
-          ? "No supplier in the catalog could fulfill any of the requested items."
-          : "No supplier (registered or found on the web) could fulfill any of the requested items.",
+          ? `No supplier${where} in the catalog could fulfill any of the requested items.`
+          : `No supplier${where} (registered or found on the web) could fulfill any of the requested items.`,
     };
   }
 
   const { plans, capped } = buildAllPlans(scored);
 
-   // Quotes or leads exist but none are from registered suppliers (web-only results). There is nothing
+  // Quotes or leads exist but none are from registered suppliers (web-only results). There is nothing
   // to approve, so finish here: the buyer reviews the web results and requests quotes directly.
   if (plans.length === 0) {
     return {
@@ -271,7 +286,7 @@ void logPriceObservations(state.taskId, scored.map((l) => ({ ...l, scoredQuotes:
   }
 
   const recommendedPlan = plans[0];
- const alternativePlans = capped ? [] : plans.slice(1, 1 + MAX_ALTERNATIVE_PLANS);
+  const alternativePlans = capped ? [] : plans.slice(1, 1 + MAX_ALTERNATIVE_PLANS);
 
   if (capped) {
     recommendedPlan.rationale += " (Large item list — showing the best match found rather than every possible combination.)";

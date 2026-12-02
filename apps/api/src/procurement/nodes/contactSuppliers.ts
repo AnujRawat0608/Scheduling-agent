@@ -1,8 +1,9 @@
-﻿import { sql, eq } from "drizzle-orm";
+﻿import { sql, eq, and } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { supplierOffers } from "../../db/supplyChainSchema.js";
 import { suppliers } from "../../db/suppliersSchema.js";
 import { fetchSimulatedSupplierQuotes } from "../lib/mockSupplierTool.js";
+import { countryVariants, applyCountryFilter } from "../lib/countryFilter.js";
 import type { ProcurementStateType, SupplierQuote, LineItemQuotes } from "../state.js";
 
 const MAX_CANDIDATES = 50;
@@ -48,10 +49,26 @@ function matchTier(listingTitle: string, requestedItem: string): 0 | 1 | 2 {
   return 2;
 }
 
-async function sourceOneItem(item: string, quantity: number): Promise<SupplierQuote[]> {
+/**
+ * `countries` is the buyer's supplier-country filter. Empty = worldwide (no condition added).
+ * The filter is part of the database query, so the MAX_CANDIDATES limit is spent on suppliers
+ * in the selected countries and not on rows that would be thrown away afterwards.
+ */
+async function sourceOneItem(item: string, quantity: number, countries: string[]): Promise<SupplierQuote[]> {
   const searchQuery = sql`plainto_tsquery('english', ${item})`;
   // Match on the listing TITLE only. Descriptions often say "for Raspberry Pi 5" on accessories.
   const searchVector = sql`to_tsvector('english', ${supplierOffers.item})`;
+
+  // Matches however the country is spelled in the database ("USA", "United States", ...).
+  // A supplier with no country never matches while a filter is on.
+  const variants = countryVariants(countries);
+  const countryCondition =
+    variants.length > 0
+      ? sql`lower(trim(${suppliers.country})) in (${sql.join(
+          variants.map((v) => sql`${v}`),
+          sql`, `
+        )})`
+      : undefined;
 
   const rows = await db
     .select({
@@ -63,43 +80,48 @@ async function sourceOneItem(item: string, quantity: number): Promise<SupplierQu
     .leftJoin(suppliers, eq(supplierOffers.supplierId, suppliers.id))
     // TODO: also require the offer to be active / recently updated and the supplier to be
     // approved, once those columns exist (e.g. eq(supplierOffers.isActive, true)).
-    .where(sql`${searchVector} @@ ${searchQuery}`)
+    .where(and(sql`${searchVector} @@ ${searchQuery}`, countryCondition))
     .orderBy(sql`ts_rank(${searchVector}, ${searchQuery}) DESC`)
     .limit(MAX_CANDIDATES);
 
- const candidates = rows
-  .filter(({ offer }) => !isAccessoryOfOtherProduct(offer.item, item))
-  .map((r) => ({ ...r, tier: matchTier(r.offer.item, item) }))
-  .sort((a, b) => a.tier - b.tier); // stable: keeps the full-text rank order within a tier
+  const candidates = rows
+    .filter(({ offer }) => !isAccessoryOfOtherProduct(offer.item, item))
+    .map((r) => ({ ...r, tier: matchTier(r.offer.item, item) }))
+    .sort((a, b) => a.tier - b.tier); // stable: keeps the full-text rank order within a tier
 
-// If anything matches the request exactly or as a phrase, show only those.
-// Loose full-text matches are a fallback for when nothing better exists.
-const bestTier = candidates.length > 0 ? candidates[0].tier : 2;
-const matches = bestTier < 2 ? candidates.filter((c) => c.tier <= 1) : candidates;
+  // If anything matches the request exactly or as a phrase, show only those.
+  // Loose full-text matches are a fallback for when nothing better exists.
+  const bestTier = candidates.length > 0 ? candidates[0].tier : 2;
+  const matches = bestTier < 2 ? candidates.filter((c) => c.tier <= 1) : candidates;
 
   if (matches.length > 0) {
-    return matches.map(({ offer, supplierRegion, supplierCountry }) => ({
-      supplierName: offer.supplierName,
-      supplierId: offer.supplierId,
-      supplierRegion: supplierRegion ?? null,
-      supplierCountry: supplierCountry ?? null,
-      offerItem: offer.item, // what the supplier actually listed, so the buyer can verify the match
-      unitPrice: Number(offer.unitPrice),
-      currency: offer.currency,
-      quantityAvailable: offer.quantityAvailable,
-      leadTimeDays: offer.leadTimeDays,
-      shippingCost: Number(offer.shippingCost),
-      moq: offer.moq,
-      taxType: offer.taxType,
-      taxRate: offer.taxRate == null ? null : Number(offer.taxRate),
-      taxInclusive: offer.taxInclusive,
-      // Catalog data is not a live reply. Use the offer's own last-updated time if you have one
-      // (e.g. offer.updatedAt.toISOString()); "now" would make old prices look fresh.
-      respondedAt: new Date().toISOString(),
-    }));
+    // applyCountryFilter is a second check on top of the SQL condition (same rules, no-op when no country is selected).
+    return applyCountryFilter(
+      matches.map(({ offer, supplierRegion, supplierCountry }) => ({
+        supplierName: offer.supplierName,
+        supplierId: offer.supplierId,
+        supplierRegion: supplierRegion ?? null,
+        supplierCountry: supplierCountry ?? null,
+        offerItem: offer.item, // what the supplier actually listed, so the buyer can verify the match
+        unitPrice: Number(offer.unitPrice),
+        currency: offer.currency,
+        quantityAvailable: offer.quantityAvailable,
+        leadTimeDays: offer.leadTimeDays,
+        shippingCost: Number(offer.shippingCost),
+        moq: offer.moq,
+        taxType: offer.taxType,
+        taxRate: offer.taxRate == null ? null : Number(offer.taxRate),
+        taxInclusive: offer.taxInclusive,
+        // Catalog data is not a live reply. Use the offer's own last-updated time if you have one
+        // (e.g. offer.updatedAt.toISOString()); "now" would make old prices look fresh.
+        respondedAt: new Date().toISOString(),
+      })),
+      countries
+    );
   }
 
-  if (!ALLOW_SIMULATED) return [];
+  // Simulated suppliers have no country, so they are never shown when a country filter is on.
+  if (!ALLOW_SIMULATED || countries.length > 0) return [];
 
   return fetchSimulatedSupplierQuotes(item, quantity).map((q) => ({
     ...q,
@@ -118,9 +140,12 @@ export async function contactSuppliers(state: ProcurementStateType) {
   const useRegistered = mode !== "web";
   const willSearchWeb = mode !== "registered";
 
+  // Supplier-country filter chosen by the buyer. Empty = worldwide.
+  const countries = request.countries ?? [];
+
   const lineItemQuotes: LineItemQuotes[] = await Promise.all(
     request.lineItems.map(async (lineItem) => {
-      const quotes = useRegistered ? await sourceOneItem(lineItem.item, lineItem.quantity) : [];
+      const quotes = useRegistered ? await sourceOneItem(lineItem.item, lineItem.quantity, countries) : [];
       return {
         lineItem,
         quotes,

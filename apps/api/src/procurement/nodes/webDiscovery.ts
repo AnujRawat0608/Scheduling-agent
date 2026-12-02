@@ -23,7 +23,7 @@ export async function webDiscovery(state: ProcurementStateType) {
     state.lineItemQuotes.map(async (liq) => {
       let web: Awaited<ReturnType<typeof discoverWebQuotes>> = { quotes: [], leads: [] };
       try {
-        web = await discoverWebQuotes(liq.lineItem);
+        web = await discoverWebQuotes(liq.lineItem, state.request.countries ?? []);
       } catch (err) {
         console.error(`[webDiscovery] "${liq.lineItem.item}" failed:`, err);
       }

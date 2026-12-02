@@ -236,6 +236,7 @@ export async function createProcurementTask(input: {
   priority?: Priority;
   /** Omit or "registered" = current behaviour. "both" / "web" also search the web. */
   sourceMode?: SourceMode;
+  countries?: string[];
 }): Promise<{ taskId: string }> {
   const res = await authedFetch("/procurement", {
     method: "POST",
