@@ -394,7 +394,7 @@ if (supplierCountry) hostCountry.set(host, supplierCountry);
       }
       leads.push({
         supplierName: o.supplierName.trim() || host,
-        supplierCountry: o.supplierCountry,
+        supplierCountry,
         productTitle: o.productTitle,
         sourceUrl: hit.url,
         contactEmail,
@@ -448,7 +448,7 @@ if (supplierCountry) hostCountry.set(host, supplierCountry);
       supplierName: o.supplierName.trim() || host,
       supplierId: null,
       supplierRegion: null, // left null on purpose: region drives the risk lookup for registered suppliers
-      supplierCountry: o.supplierCountry,
+      supplierCountry,
       offerItem: o.productTitle,
       unitPrice: price,
       currency,

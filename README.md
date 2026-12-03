@@ -115,7 +115,7 @@ State is checkpointed to Postgres (`PostgresSaver`), so a run can wait for a dec
 
 ### Web sourcing
 Uses a search API, not an in-house crawler, so the server never fetches arbitrary URLs.
-- Firecrawl (`/v1/search`) is preferred when `FIRECRAWL_API_KEY` is set. Tavily is the fallback. With neither, web and both requests return 400.
+- Firecrawl (`/v2/search`) is preferred when `FIRECRAWL_API_KEY` is set. Tavily is the fallback. With neither, web and both requests return 400.
 - Up to 8 pages per item. Pages that look like blogs or news, or contain no price-like text, are skipped before any model call.
 - Groq extracts structured offers from the relevant lines of each page.
 - An offer is dropped unless the model marked it as the requested product, the page does not say out of stock, the price is positive with a valid currency code, and the model's evidence excerpt appears **verbatim on the page** and contains the claimed price.

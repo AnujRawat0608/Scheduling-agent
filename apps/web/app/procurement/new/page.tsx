@@ -57,25 +57,34 @@ type SubmittedRequest = {
 
 const MAX_FILE_BYTES = 200 * 1024; // 200 KB is plenty for a CSV/TXT BOM (Excel files have their own 5 MB limit)
 
-// Builds the example with a real date (14 days out) so "[Date]" never reaches the agent.
-function buildExamplePrompt() {
+// Registered suppliers: a full sentence with quantity and date works well.
+function buildRegisteredExample() {
   const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
   const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   return `We need 50 units of SanDisk Ultra 64GB microSD card for the hardware team by ${iso}.`;
 }
 
+// Web search: just the product name.
+const WEB_EXAMPLE = "motors for drones";
+
+function buildExamplePrompt(searchMode: string) {
+  return searchMode === "web" ? WEB_EXAMPLE : buildRegisteredExample();
+}
+// True when the text is one of the built-in examples (not something the buyer typed).
+// Checking the start of the registered example avoids a mismatch if the date in it changes.
+const isExampleText = (t: string) =>
+  t.trim() === "" || t === WEB_EXAMPLE || t.startsWith("We need 50 units of SanDisk");
 /** Mail link for a supplier found on the web (not registered). Falls back to their page when no email is known. */
+/** Link for a supplier found on the web: always the product page the result came from. */
 function webRfqHref(
-  item: { item: string; quantity: number },
+  _item: { item: string; quantity: number },
   q: { supplierName: string; contactEmail?: string; sourceUrl?: string }
 ): string {
-  if (!q.contactEmail) return q.sourceUrl ?? "#";
-  const subject = encodeURIComponent(`Request for quotation: ${item.item} x ${item.quantity}`);
-  const body = encodeURIComponent(
-    `Hello ${q.supplierName},\n\nWe would like a quotation for ${item.quantity} x ${item.item}. ` +
-      `Please confirm the unit price, stock, lead time, shipping and applicable taxes.\n\nThank you`
-  );
-  return `mailto:${q.contactEmail}?subject=${subject}&body=${body}`;
+  return q.sourceUrl ?? "#";
+}
+// mailto: links must not open in a new tab (that leaves an empty tab behind).
+function externalLinkProps(href: string) {
+  return href.startsWith("mailto:") ? {} : { target: "_blank", rel: "noopener noreferrer" };
 }
 
 // The backend ranks and sums everything in this currency. The dropdown below only
@@ -619,11 +628,20 @@ function NewProcurementInner() {
             <option value="fastest">Fastest</option>
           </SelectField>
 
-          <SelectField label="Search" value={scope} onChange={(v) => setScope(v as SearchScope)}>
-            <option value="registered">Registered suppliers</option>
-            <option value="both">Registered + web</option>
-            <option value="web">Web only</option>
-          </SelectField>
+          <SelectField
+  label="Search"
+  value={scope}
+  onChange={(v) => {
+    const next = v as SearchScope;
+    setScope(next);
+    // Swap the prompt only if it is empty or still an example.
+    if (isExampleText(text)) setText(buildExamplePrompt(next));
+  }}
+>
+  <option value="registered">Registered suppliers</option>
+  <option value="both">Registered + web</option>
+  <option value="web">Web only</option>
+</SelectField>
 
           {/* Where the SUPPLIER is based. Nothing selected = worldwide. Works for every Search option. */}
           <CountryMultiSelect value={countries} onChange={setCountries} />
@@ -639,7 +657,7 @@ function NewProcurementInner() {
 
         {mode === "type" && (
           <button
-            onClick={() => setText(buildExamplePrompt())}
+            onClick={() => setText(buildExamplePrompt(scope))}
             className="block w-full rounded-md bg-[#EA580C]/10 p-3.5 text-left transition hover:bg-[#EA580C]/20"
           >
             <p className="text-xs leading-relaxed text-neutral-800">
@@ -1217,13 +1235,12 @@ function NewProcurementInner() {
                                         <div className="flex flex-col items-end gap-1.5">
                                           {isWeb ? (
                                             <a
-                                              href={webRfqHref(liq.lineItem, q)}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
-                                            >
-                                              {q.contactEmail ? "Request quote" : "Open supplier site"}
-                                            </a>
+  href={webRfqHref(liq.lineItem, q)}
+  {...externalLinkProps(webRfqHref(liq.lineItem, q))}
+  className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
+>
+  Open supplier site
+</a>
                                           ) : planNumber !== null && state.status === "awaiting_approval" ? (
                                             <button
                                               onClick={() =>
@@ -1396,7 +1413,7 @@ function NewProcurementInner() {
                                           rel="noopener noreferrer"
                                           className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
                                         >
-                                          {q.contactEmail ? "Request quote" : "Open supplier site"}
+                                          Open supplier site
                                         </a>
                                       </td>
                                     </tr>
@@ -1436,7 +1453,7 @@ function NewProcurementInner() {
                                     rel="noopener noreferrer"
                                     className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
                                   >
-                                    {l.contactEmail ? "Request quote" : "Open supplier site"}
+                                    Open supplier site
                                   </a>
                                 </li>
                               ))}

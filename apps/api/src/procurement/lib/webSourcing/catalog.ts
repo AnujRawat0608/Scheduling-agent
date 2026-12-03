@@ -64,17 +64,33 @@ const norm = (s: string) => s.toLowerCase().replace(/æ/g, "ae");
 
 // "HÆMNG1550", "XT-60" and "XT60" all split the same way: letter runs and digit runs.
 // "380KV" and "KV380" both become "380" and "kv".
-const toks = (s: string) =>
-  (norm(s).match(/[a-z]+|\d+/g) ?? []).filter((t) => t.length >= 2 || /\d/.test(t));
+const STOP = new Set(["for", "the", "and", "with", "of", "to", "in", "on", "an", "from", "need", "buy", "suppliers", "supplier"]);
+// Words that describe the context, not the product. Helpful but never required.
+const CONTEXT = new Set(["drone", "uav", "uas", "fpv", "quadcopter", "multirotor"]);
 
-/**
- * Every model token in the request (a token with a digit, like 1404 or 4500kv) must be in the title,
- * plus enough of the other words. Keeps "QPT 1404 4500KV" from matching a different motor.
- */
+// "motors" -> "motor", "drones" -> "drone". Tokens with digits (2306, 4500kv) are left alone.
+const stem = (t: string) => (/\d/.test(t) || t.length <= 3 || t.endsWith("ss") ? t : t.replace(/s$/, ""));
+
+const toks = (s: string) =>
+  (norm(s).match(/[a-z]+|\d+/g) ?? [])
+    .filter((t) => t.length >= 2 || /\d/.test(t))
+    .map(stem);
+
 export function titleMatches(request: string, title: string): boolean {
-  const r = toks(request);
+  const r = toks(request).filter((x) => !STOP.has(x));
   const t = new Set(toks(title));
+
+  // Every model token (digits) must be in the title.
   if (r.filter((x) => /\d/.test(x)).some((m) => !t.has(m))) return false;
+
+  // The product words (motor, charger, ...) must be there. "drone", "uav" etc. are optional.
+  const required = r.filter((x) => !/\d/.test(x) && !CONTEXT.has(x));
+  if (required.length > 0) {
+    const hits = required.filter((x) => t.has(x)).length;
+    return required.length <= 2 ? hits === required.length : hits >= Math.ceil(required.length * 0.6);
+  }
+
+  // Request was only model numbers or context words: old rule.
   return r.filter((x) => t.has(x)).length >= Math.min(2, r.length);
 }
 
