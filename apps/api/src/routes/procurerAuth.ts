@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { procurers } from "../db/procurersSchema.js";
 import { isValidCountry } from "../lib/countries.js";
+import { randomUUID } from "node:crypto";
 import {
   hashPassword,
   verifyPassword,
@@ -30,6 +31,8 @@ const publicProcurer = (p: typeof procurers.$inferSelect) => ({
   city: p.city,
   state: p.state,
   pincode: p.pincode,
+   isGuest: p.isGuest,
+  guestUsedScopes: p.guestUsedScopes,
 });
 
 // 20 attempts per IP per 15 minutes on register and login.
@@ -39,6 +42,14 @@ const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many attempts. Please try again later." },
+});
+// 3 free trials per IP per day. This stops "clear storage, get more searches".
+const guestLimiter = rateLimit({
+  windowMs: 24 * 60 * 60 * 1000,
+  limit: 3,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Free trial limit reached from this network. Please create a free account." },
 });
 
 function readCredentials(body: any) {
@@ -135,6 +146,36 @@ procurerAuthRouter.post("/login", authLimiter, async (req, res) => {
   }
 });
 
+/**
+ * POST /api/procurer-auth/guest
+ * Creates a throwaway buyer for the no-login trial. It has a fake email, a password nobody
+ * knows, and expires after 24 hours (the token expires at the same time).
+ */
+procurerAuthRouter.post("/guest", guestLimiter, async (_req, res) => {
+  try {
+    const id = randomUUID();
+    const [guest] = await db
+      .insert(procurers)
+      .values({
+        email: `guest-${id}@guest.invalid`,
+        passwordHash: await hashPassword(randomUUID()),
+        companyName: "Guest trial",
+        isGuest: true,
+        guestUsedScopes: [],
+        guestExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      })
+      .returning();
+
+    res.status(201).json({
+      procurer: publicProcurer(guest),
+      token: signProcurerToken({ procurerId: guest.id, email: guest.email }, "24h"),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Something went wrong. Please try again." });
+  }
+});
+
 procurerAuthRouter.post("/logout", (_req, res) => res.status(204).send());
 
 procurerAuthRouter.get("/me", requireProcurerAuth, async (req, res) => {
@@ -144,8 +185,15 @@ procurerAuthRouter.get("/me", requireProcurerAuth, async (req, res) => {
     .where(eq(procurers.id, req.procurer!.procurerId))
     .limit(1);
   if (!procurer) return res.status(401).json({ error: "Session no longer valid" });
+
+   // NEW: an expired guest is treated as logged out.
+  if (procurer.isGuest && procurer.guestExpiresAt && procurer.guestExpiresAt.getTime() < Date.now()) {
+    return res.status(401).json({ error: "Your trial has ended" });
+  }
+
   res.json({ procurer: publicProcurer(procurer) });
 });
+
 
 /**
  * PATCH /api/procurer-auth/me

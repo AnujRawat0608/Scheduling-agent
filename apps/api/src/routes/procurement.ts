@@ -10,6 +10,7 @@ import { eq, desc, and } from "drizzle-orm";
 import type { ProcurementRequest } from "../procurement/state.js";
 import { requireProcurerAuth } from "../agent/lib/procurerAuth.js";
 import { normalizeCountry } from "../procurement/lib/countryFilter.js";
+import { claimGuestSearch, refundGuestSearch, blockGuests } from "../agent/lib/guestQuota.js";
 
 export const procurementRouter = Router();
 const graphPromise = buildProcurementGraph();
@@ -93,6 +94,8 @@ procurementRouter.get("/procurement", requireProcurerAuth, async (req, res) => {
 });
 
 procurementRouter.post("/procurement", requireProcurerAuth, async (req, res) => {
+  // Set when a guest's search is claimed, so it can be given back if we fail before responding.
+  let claimedScope: string | null = null;
   try {
     // NOTE: a destinationCountry in the body is deliberately ignored. The destination is
     // always the logged-in buyer's own country, read from their account below.
@@ -131,10 +134,24 @@ if ("error" in parsedCountries) {
 }
 const countries = parsedCountries.countries;
 
+    // Guests get one search per search type. Claimed atomically; normal accounts pass straight through.
+    const claim = await claimGuestSearch(req.procurer!.procurerId, safeSourceMode);
+    if (claim === "used") {
+      return res.status(403).json({
+        code: "guest_limit",
+        error: "You've already used your free search of this type. Create a free account to run more.",
+      });
+    }
+    if (claim === "expired") {
+      return res.status(401).json({ error: "Your trial has ended. Please create a free account." });
+    }
+    if (claim === "ok") claimedScope = safeSourceMode;
+
     const extracted = await extractProcurementRequest(text);
 
     // A deadline in the past would make every supplier "miss the deadline".
-    if (extracted.requiredBy && isPastDate(extracted.requiredBy)) {
+       if (extracted.requiredBy && isPastDate(extracted.requiredBy)) {
+      if (claimedScope) await refundGuestSearch(req.procurer!.procurerId, claimedScope);
       return res.status(400).json({
         error: `The required-by date (${extracted.requiredBy}) is in the past. Please confirm the date you need the items by.`,
       });
@@ -217,6 +234,7 @@ const countries = parsedCountries.countries;
   } catch (err) {
     console.error(err);
     if (!res.headersSent) {
+      if (claimedScope) await refundGuestSearch(req.procurer!.procurerId, claimedScope).catch(() => {});
       res.status(500).json({ error: "Something went wrong creating this request." });
     }
   }
@@ -277,7 +295,7 @@ async function resumeInBackground(task: typeof procurementTasks.$inferSelect, de
   }
 }
 
-procurementRouter.post("/procurement/:id/approve", requireProcurerAuth, async (req, res) => {
+procurementRouter.post("/procurement/:id/approve", requireProcurerAuth, blockGuests, async (req, res) => {
   try {
     // Only the buyer who created the request can approve or reject it.
         let task: typeof procurementTasks.$inferSelect | null;

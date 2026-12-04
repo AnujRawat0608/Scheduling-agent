@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import type { Request, Response, NextFunction } from "express";
+import type { SignOptions } from "jsonwebtoken";
 
 // Reuse the supplier helpers: same bcrypt settings, one place to maintain.
 // (Importing supplierAuth also guarantees JWT_SECRET exists, or startup fails.)
@@ -25,9 +26,11 @@ declare global {
   }
 }
 
-export function signProcurerToken(c: ProcurerClaims): string {
-  // The role claim is what separates buyer tokens from supplier tokens.
-  return jwt.sign({ ...c, role: "procurer" }, JWT_SECRET, { algorithm: "HS256", expiresIn: "7d" });
+export function signProcurerToken(
+  c: ProcurerClaims,
+  expiresIn: SignOptions["expiresIn"] = "7d"
+): string {
+  return jwt.sign({ ...c, role: "procurer" }, JWT_SECRET, { algorithm: "HS256", expiresIn });
 }
 
 export function requireProcurerAuth(req: Request, res: Response, next: NextFunction) {

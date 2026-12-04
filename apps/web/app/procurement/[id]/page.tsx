@@ -10,6 +10,7 @@ import { findApprovalTarget, buildRfqMailHref } from "../../../lib/procurementSo
 import { formatMoney } from "../../../lib/format";
 import { DISPLAY_CURRENCIES } from "../../../lib/fxApi";
 import { useMoneyDisplay } from "../../../lib/useMoneyDisplay";
+import { fetchCurrentProcurer } from "../../../lib/procurerAuthApi";
 import {
   fetchProcurementTask,
   approveProcurementTask,
@@ -90,6 +91,8 @@ export default function ProcurementDetailPage({ params }: { params: { id: string
 
   // Hooks must run before any early return below.
   const md = useMoneyDisplay(BUYER_CURRENCY);
+  const { data: buyer } = useQuery({ queryKey: ["procurer-me"], queryFn: fetchCurrentProcurer });
+const isGuest = !!buyer?.isGuest;
 
   if (error) {
     return (
@@ -106,7 +109,7 @@ export default function ProcurementDetailPage({ params }: { params: { id: string
   }
 
   const { task, state } = data;
-  const canApprove = state.status === "awaiting_approval";
+  const canApprove = state.status === "awaiting_approval" && !isGuest;
   // Once approved, the task leaves "awaiting_approval" and per-row actions are no longer valid.
   const isLocked = ["purchasing", "rfq_sent", "done"].includes(state.status);
   const isProcessing = ["extracting", "sourcing", "comparing"].includes(state.status);

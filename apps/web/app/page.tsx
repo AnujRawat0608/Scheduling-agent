@@ -10,7 +10,7 @@ import { getCalApi } from "@calcom/embed-react";
 
 // Edit these to change where the buttons go.
 const CONTACT_EMAIL = "iamanuj681@gmail.com"; // use a mailbox you own; an address on your own domain is better long term
-const TRY_LIVE_HREF = "/start"; // asks whether the visitor is a buyer or a supplier
+const TRY_LIVE_HREF = "/try"; // asks whether the visitor is a buyer or a supplier
 const SUPPLIER_REGISTER_HREF = "/suppliers/register";
 const SUPPLIER_LOGIN_HREF = "/suppliers/login";
 // Your Cal.com link: "<username>/<event-slug>", e.g. "anuj/metis-walkthrough"
@@ -440,7 +440,7 @@ export default function Home() {
         href={TRY_LIVE_HREF}
         className={`fixed top-5 right-6 z-20 rounded text-[13px] text-white/60 transition-colors hover:text-white ${focusRing}`}
       >
-        Try it live
+        Try free . no login
       </Link>
 
       {/* HERO: text on the left, demo video on the right (stacks on mobile) */}
@@ -467,7 +467,7 @@ export default function Home() {
               <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
                 <BookCallButton>Book a walkthrough</BookCallButton>
                 <Cta href={TRY_LIVE_HREF} variant="secondary">
-                  Try it live
+                  Try free · no login
                 </Cta>
               </div>
               <p className="mt-4 text-[13px] text-white/40">
@@ -608,7 +608,7 @@ export default function Home() {
           <div className="flex flex-wrap items-center justify-center gap-3">
             <BookCallButton>Book a walkthrough</BookCallButton>
             <Cta href={TRY_LIVE_HREF} variant="secondary">
-              Try it live
+              Try free · no login
             </Cta>
           </div>
         </Reveal>

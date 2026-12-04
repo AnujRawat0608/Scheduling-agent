@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, boolean } from "drizzle-orm/pg-core";
 
 export const procurers = pgTable("procurers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -19,4 +19,7 @@ export const procurers = pgTable("procurers", {
   pincode: text("pincode"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   lastLoginAt: timestamp("last_login_at"),
+  isGuest: boolean("is_guest").notNull().default(false),
+  guestUsedScopes: text("guest_used_scopes").array().notNull().default([]),
+  guestExpiresAt: timestamp("guest_expires_at"),
 });

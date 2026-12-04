@@ -14,6 +14,8 @@ export interface Procurer {
   city?: string | null;
   state?: string | null;
   pincode?: string | null;
+  isGuest?: boolean;
+  guestUsedScopes?: string[];
 }
 
 export interface RegisterProcurerInput {
@@ -58,6 +60,15 @@ async function parseErrorOr<T>(res: Response, fallback: string): Promise<T> {
     throw new Error(body.error ?? fallback);
   }
   return res.json();
+}
+export async function startGuestSession(): Promise<Procurer> {
+  const res = await fetch(`${API_BASE}/procurer-auth/guest`, { method: "POST" });
+  const data = await parseErrorOr<{ procurer: Procurer; token: string }>(
+    res,
+    "Couldn't start the trial. Please try again."
+  );
+  setToken(data.token);
+  return data.procurer;
 }
 
 export async function registerProcurer(input: RegisterProcurerInput) {

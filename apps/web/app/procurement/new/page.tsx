@@ -215,10 +215,10 @@ function NewProcurementInner() {
 
   // The buyer's own account. Their country is the delivery destination for route risk
   // analysis, so there is no per-request country picker and no default country.
+  // Always loaded (not only with risk analysis on) so we know whether this is a guest.
   const { data: buyer, isLoading: isLoadingBuyer } = useQuery({
     queryKey: ["procurer-me"],
     queryFn: fetchCurrentProcurer,
-    enabled: useRiskAnalysis,
   });
 
   // Only shown when the buyer registered before country was collected.
@@ -228,6 +228,17 @@ function NewProcurementInner() {
   });
 
   const buyerCountry = buyer?.country?.trim() || "";
+
+  // Guest trial: one free search per search type. Guests can't approve or order.
+  const isGuest = !!buyer?.isGuest;
+  const usedScopes = buyer?.guestUsedScopes ?? [];
+  const scopeUsed = isGuest && usedScopes.includes(scope);
+  const allUsed = isGuest && (["registered", "both", "web"] as const).every((s) => usedScopes.includes(s));
+
+  useEffect(() => {
+    if (isGuest) setText((t) => t || buildExamplePrompt("registered"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isGuest]);
 
   // The active request lives in the URL (?task=<id>), so it survives refresh, back and navigation.
   const activeTaskId = searchParams.get("task");
@@ -332,8 +343,9 @@ function NewProcurementInner() {
   });
 
   // Blocks a second approval while one is in flight, without greying out the other buttons.
+  // Guests can never approve (the server blocks it too).
   function startApprove(plan: number | undefined, source: string) {
-    if (approve.isPending) return;
+    if (approve.isPending || isGuest) return;
     // Remember the choice right away: the backend flips the status to "purchasing" while
     // the request is still running, and polling would otherwise render every row as
     // "Not selected" until the request finishes.
@@ -386,6 +398,7 @@ function NewProcurementInner() {
   const canSubmit =
     (mode === "bom" ? Boolean(attachedFile) : Boolean(text.trim())) &&
     !text.includes("[Date]") &&
+    !scopeUsed &&
     !(useRiskAnalysis && (isLoadingBuyer || !buyerCountry));
 
   function handleSubmit() {
@@ -414,12 +427,18 @@ function NewProcurementInner() {
       {
         onSuccess: (res) => {
           setSubmitted(summary);
+          // Refresh the guest's used-search list so the banner and dropdown update.
+          if (isGuest) qc.invalidateQueries({ queryKey: ["procurer-me"] });
           try {
             sessionStorage.setItem(`procurement-req:${res.taskId}`, JSON.stringify(summary));
           } catch {
             /* storage unavailable: the summary just won't survive a refresh */
           }
           router.replace(`${pathname}?task=${res.taskId}`, { scroll: false });
+        },
+        onError: () => {
+          // A refused guest search (already used) should refresh the used-search list too.
+          if (isGuest) qc.invalidateQueries({ queryKey: ["procurer-me"] });
         },
       }
     );
@@ -536,6 +555,20 @@ function NewProcurementInner() {
 
   return (
     <main className="min-h-screen w-full bg-slate-100 px-6 pb-16 pt-8">
+      {/* Guest trial banner */}
+      {isGuest && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EA580C]/30 bg-[#EA580C]/10 px-4 py-2.5 text-xs text-neutral-800">
+          <span>
+            {allUsed
+              ? "You've used all your free searches. Create a free account to keep going and place orders."
+              : `Free trial: one search per type (registered, registered + web, web only). ${usedScopes.length} of 3 used. Sign up to run more and approve orders.`}
+          </span>
+          <Link href="/procurement/register" className="font-medium text-[#EA580C] hover:underline">
+            Create free account
+          </Link>
+        </div>
+      )}
+
       <GlobalRiskOverview affectedSuppliers={activeTaskId ? affectedSuppliers : undefined} />
 
       <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
@@ -638,9 +671,9 @@ function NewProcurementInner() {
     if (isExampleText(text)) setText(buildExamplePrompt(next));
   }}
 >
-  <option value="registered">Registered suppliers</option>
-  <option value="both">Registered + web</option>
-  <option value="web">Web only</option>
+  <option value="registered">Registered suppliers{usedScopes.includes("registered") ? " · used" : ""}</option>
+  <option value="both">Registered + web{usedScopes.includes("both") ? " · used" : ""}</option>
+  <option value="web">Web only{usedScopes.includes("web") ? " · used" : ""}</option>
 </SelectField>
 
           {/* Where the SUPPLIER is based. Nothing selected = worldwide. Works for every Search option. */}
@@ -651,6 +684,12 @@ function NewProcurementInner() {
               {scope !== "registered" &&
                 "Web results are unverified and slower to load. Confirm prices with the supplier. "}
               {countries.length > 0 && "Suppliers whose country can't be confirmed are hidden."}
+            </span>
+          )}
+
+          {scopeUsed && !allUsed && !create.isPending && !isProcessing && (
+            <span className="rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+              You've used this search type. Pick another one, or sign up for unlimited searches.
             </span>
           )}
         </div>
@@ -723,11 +762,14 @@ function NewProcurementInner() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing) handleSubmit();
             }}
+            disabled={allUsed}
             aria-label="Procurement request"
             placeholder={
-              mode === "bom"
-                ? "Add any instructions for this BOM…"
-                : "Ask the agent to dispatch to custom sources or add instructions…"
+              allUsed
+                ? "Sign up to run another search"
+                : mode === "bom"
+                  ? "Add any instructions for this BOM…"
+                  : "Ask the agent to dispatch to custom sources or add instructions…"
             }
             className="flex-1 bg-transparent text-xs text-neutral-800 outline-none placeholder:text-neutral-400"
           />
@@ -858,7 +900,16 @@ function NewProcurementInner() {
               </h3>
               <PlanCard plan={state.recommendedPlan} show={money} highlight />
 
-              {state.status === "awaiting_approval" && (
+              {state.status === "awaiting_approval" && isGuest && (
+                <Link
+                  href="/procurement/register"
+                  className="inline-block rounded-md bg-[#EA580C] px-4 py-2 text-xs font-medium text-white hover:bg-[#EA580C]/90"
+                >
+                  Sign up to approve this plan
+                </Link>
+              )}
+
+              {state.status === "awaiting_approval" && !isGuest && (
                 <div className="space-y-3">
                   <div className="flex items-center gap-3">
                     <button
@@ -938,7 +989,7 @@ function NewProcurementInner() {
                         plan={plan}
                         show={money}
                         onApprove={
-                          state.status === "awaiting_approval"
+                          state.status === "awaiting_approval" && !isGuest
                             ? () => startApprove(i + 1, `alt-${i}`)
                             : undefined
                         }
@@ -1230,10 +1281,18 @@ function NewProcurementInner() {
                                       </td>
 
                                       {/* Action: approve the exact plan that uses this supplier for
-                                          this item (when one exists), otherwise trigger an RFQ. */}
+                                          this item (when one exists), otherwise trigger an RFQ.
+                                          Guests only see a sign-up link for registered suppliers. */}
                                       <td className="px-4 py-3 text-right">
                                         <div className="flex flex-col items-end gap-1.5">
-                                          {isWeb ? (
+                                          {isGuest && !isWeb ? (
+                                            <Link
+                                              href="/procurement/register"
+                                              className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
+                                            >
+                                              Sign up to order
+                                            </Link>
+                                          ) : isWeb ? (
                                             <a
   href={webRfqHref(liq.lineItem, q)}
   {...externalLinkProps(webRfqHref(liq.lineItem, q))}
