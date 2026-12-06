@@ -114,6 +114,22 @@ const ALL_SEEDS: SeedSupplier[] = [
 },
 
 {
+  domain: "sequremall.com",
+  name: "Sequre Mall",
+  country: "USD",
+  currency: "USD",
+  platform: "shopify",    
+},
+
+{
+  domain: "rotorriot.com",
+  name: "Rotor Riot",
+  country: "USA",
+  currency: "USD",
+  platform: "shopify",
+},
+
+{
   domain: "allient.com",
   name: "Allient",
   country: "USA",
@@ -137,6 +153,22 @@ domain: "nwblue.com", //NDA Compliant
   platform: "manual",
   products: flamebackProducts,
   contactEmail: "hello@flamebacktech.com",   // shown publicly on their site
+},
+{
+  domain: "baskaerospace.com.au",
+  name: "Bask Aerospace",
+  country: "Australia",
+  currency: "AUD",
+  platform: "woocommerce",
+
+},
+
+{
+  domain: "www.aerodinecomposites.com",
+  name: "Aerodine Composites",
+  country: "USA",
+  currency: "USD",
+  platform: "woocommerce",
 },
 
 
