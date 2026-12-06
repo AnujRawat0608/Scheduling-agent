@@ -43,9 +43,22 @@ process.on("uncaughtException", (err) => {
 const app = express();
 app.set("trust proxy", 1); // one proxy hop (Render)
 
+const allowedOrigins = [
+  process.env.WEB_APP_URL ?? "http://localhost:3000",
+  ...(process.env.CORS_ORIGINS ?? "").split(","),
+]
+  .map((o) => o.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: process.env.WEB_APP_URL ?? "http://localhost:3000",
+    origin(origin, callback) {
+      // allow non-browser requests (no Origin header) and listed origins
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     credentials: true,
   })
 );
