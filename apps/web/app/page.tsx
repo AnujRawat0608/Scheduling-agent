@@ -5,72 +5,101 @@ import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
 import { Maximize2, X } from "lucide-react";
-import { Space_Grotesk, Inter } from "next/font/google";
+import { Inter, IBM_Plex_Mono } from "next/font/google";
 import { getCalApi } from "@calcom/embed-react";
 
 // Edit these to change where the buttons go.
-const CONTACT_EMAIL = "iamanuj681@gmail.com"; // use a mailbox you own; an address on your own domain is better long term
+const CONTACT_EMAIL = "iamanuj681@gmail.com"; // swap for hello@<your-domain> when you have one
 const TRY_LIVE_HREF = "/try"; // asks whether the visitor is a buyer or a supplier
 const SUPPLIER_REGISTER_HREF = "/suppliers/register";
 const SUPPLIER_LOGIN_HREF = "/suppliers/login";
-// Your Cal.com link: "<username>/<event-slug>", e.g. "anuj/metis-walkthrough"
 const CAL_LINK = "https://cal.com/anuj-rawat-vfzyzd/30min";
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-display",
-});
+const LINKEDIN_HREF = "https://www.linkedin.com/company/metiiss/";
+const X_HREF = "https://x.com/AnujRawat296334";
 
 const inter = Inter({
   subsets: ["latin"],
-  weight: ["400", "500", "600"],
+  weight: ["300", "400", "500", "600"],
   variable: "--font-body",
+});
+
+const plexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-mono",
 });
 
 const focusRing =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7aa4ff]";
 
-function Reveal({
-  children,
-  className = "",
-}: {
-  children: React.ReactNode;
-  className?: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
+const mono = { fontFamily: "var(--font-mono)" } as const;
 
+/* ---------- outline (drives the left sidebar and the section ids) ---------- */
+
+type NavItem = { id: string; label: string; num?: string };
+type NavGroup = { group: string; items: NavItem[] };
+
+const NAV: NavGroup[] = [
+  {
+    group: "Overview",
+    items: [
+      { id: "problem", label: "The problem" },
+      { id: "approach", label: "The approach" },
+    ],
+  },
+  {
+    group: "You define",
+    items: [{ id: "ask", num: "01", label: "The request" }],
+  },
+  {
+    group: "Metis does",
+    items: [
+      { id: "sourcing", num: "02", label: "Sourcing" },
+      { id: "compare", num: "03", label: "Compare" },
+      { id: "route", num: "04", label: "Route risk" },
+    ],
+  },
+  {
+    group: "You decide",
+    items: [
+      { id: "approve", num: "05", label: "Approve" },
+      { id: "status", num: "06", label: "Status" },
+    ],
+  },
+  {
+    group: "More",
+    items: [
+      { id: "suppliers", label: "For suppliers" },
+      { id: "pilot", label: "Free pilot" },
+    ],
+  },
+];
+
+const ALL_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
+
+function useActiveSection(ids: string[]) {
+  const [active, setActive] = useState(ids[0]);
   useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
+    const els = ids
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => el !== null);
     const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setVisible(true);
-          observer.disconnect();
-        }
+      (entries) => {
+        entries.forEach((e) => {
+          if (e.isIntersecting) setActive(e.target.id);
+        });
       },
-      { threshold: 0.25 }
+      { rootMargin: "-20% 0px -70% 0px" }
     );
-    observer.observe(node);
+    els.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, []);
-
-  return (
-    <div
-      ref={ref}
-      className={`transition-all duration-700 ease-out motion-reduce:transition-none motion-reduce:transform-none ${
-        visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-8"
-      } ${className}`}
-    >
-      {children}
-    </div>
-  );
+  }, [ids]);
+  return active;
 }
 
 /* ---------- small building blocks ---------- */
 
+/** Primary = white, high contrast, used once per section. Secondary = outline. */
 function Cta({
   href,
   variant = "primary",
@@ -80,35 +109,90 @@ function Cta({
   variant?: "primary" | "secondary";
   children: React.ReactNode;
 }) {
-  const base = `inline-block rounded-full px-7 py-3.5 font-medium text-[15px] transition-colors ${focusRing}`;
+  const base = `inline-block rounded-sm px-5 py-3 text-[13px] font-medium uppercase tracking-[0.08em] transition-colors ${focusRing}`;
   const styles =
     variant === "primary"
-      ? "bg-[#3d6bff] text-white hover:bg-[#3d6bff]/90 shadow-[0_8px_24px_-6px_rgba(61,107,255,0.5)]"
+      ? "bg-white text-black hover:opacity-85"
       : "border border-white/25 text-white hover:bg-white/10";
-  const className = `${base} ${styles}`;
-
-  return href.startsWith("mailto:") ? (
-    <a href={href} className={className}>
-      {children}
-    </a>
-  ) : (
-    <Link href={href} className={className}>
+  return (
+    <Link
+      href={href}
+      className={`${base} ${styles}`}
+      style={variant === "primary" ? { ...mono, backgroundColor: "#ffffff", color: "#000000" } : mono}
+    >
       {children}
     </Link>
   );
 }
 
 /** Opens the Cal.com booking popup. Cal is initialised once in Home via getCalApi. */
-function BookCallButton({ children }: { children: React.ReactNode }) {
+function BookCallButton({
+  children,
+  size = "md",
+}: {
+  children: React.ReactNode;
+  size?: "sm" | "md";
+}) {
+  const pad = size === "sm" ? "px-4 py-2.5" : "px-5 py-3";
   return (
     <button
       type="button"
       data-cal-link={CAL_LINK}
       data-cal-config='{"layout":"month_view"}'
-      className={`inline-block rounded-full bg-[#3d6bff] px-7 py-3.5 text-[15px] font-medium text-white shadow-[0_8px_24px_-6px_rgba(61,107,255,0.5)] transition-colors hover:bg-[#3d6bff]/90 ${focusRing}`}
+      className={`inline-block rounded-sm bg-white ${pad} text-[13px] font-medium uppercase tracking-[0.08em] text-black transition-opacity hover:opacity-85 ${focusRing}`}
+      style={{ ...mono, backgroundColor: "#ffffff", color: "#000000", border: 0 }}
     >
       {children}
     </button>
+  );
+}
+
+function TextLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Link
+      href={href}
+      className={`rounded text-white/70 underline decoration-white/30 underline-offset-4 transition-colors hover:text-white ${focusRing}`}
+    >
+      {children}
+    </Link>
+  );
+}
+
+function Eyebrow({ num, children }: { num?: string; children: React.ReactNode }) {
+  return (
+    <div
+      className="mb-4 text-[12px] uppercase tracking-[0.12em] text-white/50"
+      style={mono}
+    >
+      {num && <span className="mr-3 text-[#7aa4ff]">{num}</span>}
+      {children}
+    </div>
+  );
+}
+
+function H2({ children }: { children: React.ReactNode }) {
+  return (
+    <h2 className="mb-4 max-w-[620px] text-[30px] font-light leading-[1.2] tracking-[-0.01em] md:text-[44px]">
+      {children}
+    </h2>
+  );
+}
+
+function Body({ children }: { children: React.ReactNode }) {
+  return <p className="max-w-[640px] text-[18px] leading-[1.7] text-white/60">{children}</p>;
+}
+
+function Section({
+  id,
+  children,
+}: {
+  id: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section id={id} className="scroll-mt-24 border-t border-white/10 py-20">
+      {children}
+    </section>
   );
 }
 
@@ -130,8 +214,13 @@ function Pill({ tone = "muted", children }: { tone?: Tone; children: React.React
 /** Every mock-up is labelled so nobody mistakes it for a real result. */
 function Card({ label = "Example", children }: { label?: string; children: React.ReactNode }) {
   return (
-    <div aria-hidden="true" className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-      <div className="mb-3 text-[11px] text-white/50">{label}</div>
+    <div
+      aria-hidden="true"
+      className="max-w-[520px] rounded-md border border-white/10 bg-white/[0.03] p-5"
+    >
+      <div className="mb-3 text-[11px] uppercase tracking-[0.1em] text-white/45" style={mono}>
+        {label}
+      </div>
       {children}
     </div>
   );
@@ -140,8 +229,8 @@ function Card({ label = "Example", children }: { label?: string; children: React
 /**
  * A real screen recording. File lives in apps/web/public/demos/
  * Has an "enlarge" button: the video grows to about 1100px wide (90% of the screen on small
- * screens) over a dimmed page. It is drawn through a portal to document.body because the
- * Reveal wrapper uses a CSS transform, which would break position: fixed for anything inside it.
+ * screens) over a dimmed page. It is drawn through a portal to document.body so that
+ * position: fixed is never affected by a transformed ancestor.
  */
 function Demo({
   src,
@@ -184,7 +273,7 @@ function Demo({
 
   return (
     <>
-      <figure className="group relative overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
+      <figure className="group relative overflow-hidden rounded-md border border-white/10 bg-white/[0.03]">
         <video
           ref={inlineRef}
           className="block h-auto w-full motion-reduce:hidden"
@@ -202,12 +291,17 @@ function Demo({
           type="button"
           onClick={open}
           aria-label="Enlarge video"
-          className={`absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-lg bg-black/60 text-white backdrop-blur transition hover:bg-black/80 motion-reduce:hidden opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 ${focusRing}`}
+          className={`absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-md bg-black/60 text-white opacity-100 backdrop-blur transition hover:bg-black/80 focus-visible:opacity-100 motion-reduce:hidden lg:opacity-0 lg:group-hover:opacity-100 ${focusRing}`}
         >
           <Maximize2 size={18} aria-hidden />
         </button>
 
-        <figcaption className="px-4 py-2 text-[12px] text-white/60">{label}</figcaption>
+        <figcaption
+          className="border-t border-white/10 px-4 py-2 text-[11px] uppercase tracking-[0.1em] text-white/50"
+          style={mono}
+        >
+          {label}
+        </figcaption>
       </figure>
 
       {expanded &&
@@ -221,7 +315,7 @@ function Demo({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative w-[min(1100px,90vw)] overflow-hidden rounded-xl border border-white/10 bg-black shadow-[0_30px_80px_-10px_rgba(0,0,0,0.8)]"
+              className="relative w-[min(1100px,90vw)] overflow-hidden rounded-md border border-white/10 bg-black shadow-[0_30px_80px_-10px_rgba(0,0,0,0.8)]"
             >
               <video
                 className="block max-h-[85vh] w-full"
@@ -242,7 +336,7 @@ function Demo({
                 onClick={close}
                 aria-label="Close video"
                 autoFocus
-                className={`absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-lg bg-black/60 text-white backdrop-blur transition hover:bg-black/80 ${focusRing}`}
+                className={`absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-md bg-black/60 text-white backdrop-blur transition hover:bg-black/80 ${focusRing}`}
               >
                 <X size={18} aria-hidden />
               </button>
@@ -269,20 +363,201 @@ function Shot({
   label?: string;
 }) {
   return (
-    <figure className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
+    <figure className="overflow-hidden rounded-md border border-white/10 bg-white/[0.03]">
       <Image src={src} alt={alt} width={width} height={height} className="block h-auto w-full" />
-      <figcaption className="px-4 py-2 text-[12px] text-white/60">{label}</figcaption>
+      <figcaption
+        className="border-t border-white/10 px-4 py-2 text-[11px] uppercase tracking-[0.1em] text-white/50"
+        style={mono}
+      >
+        {label}
+      </figcaption>
     </figure>
   );
 }
 
+/* ---------- sidebar ---------- */
+
+function Sidebar({ active }: { active: string }) {
+  return (
+    <nav aria-label="Page outline" className="space-y-6">
+      {NAV.map((group) => (
+        <div key={group.group}>
+          <div
+            className="mb-3 text-[11px] uppercase tracking-[0.14em] text-white/40"
+            style={mono}
+          >
+            {group.group}
+          </div>
+          <ul className="border-l border-white/10">
+            {group.items.map((item) => {
+              const isActive = active === item.id;
+              return (
+                <li key={item.id}>
+                  <a
+                    href={`#${item.id}`}
+                    aria-current={isActive ? "true" : undefined}
+                    className={`-ml-px flex items-baseline gap-3 border-l-2 py-1 pl-4 text-[14px] transition-colors ${focusRing} ${
+                      isActive
+                        ? "border-white text-white"
+                        : "border-transparent text-white/50 hover:text-white/80"
+                    }`}
+                  >
+                    {item.num && (
+                      <span className="w-5 text-[11px] text-white/40" style={mono}>
+                        {item.num}
+                      </span>
+                    )}
+                    {item.label}
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+/* ---------- page content ---------- */
+
 type Step = {
+  id: string;
   num: string;
   label: string;
   title: string;
   body: string;
   mock: React.ReactNode;
 };
+
+const STEPS: Step[] = [
+  {
+    id: "ask",
+    num: "01",
+    label: "The request",
+    title: "Say what you need, once.",
+    body: "Describe the part in plain language, with the quantity and the date it has to land. That's the whole request. No forms, no procurement portal.",
+    mock: (
+      <Card label="Example · new request">
+        <div className="mb-4 text-sm text-white/80">
+          &ldquo;200 units, M4 stainless bolts, need by the 18th.&rdquo;
+        </div>
+        <Pill tone="good">Received — sourcing started</Pill>
+      </Card>
+    ),
+  },
+  {
+    id: "sourcing",
+    num: "02",
+    label: "Sourcing",
+    title: "Suppliers found and compared for you.",
+    body: "Metis searches registered suppliers and the public web, then builds one comparison across price, lead time, minimum order quantity and your deadline. Offers found on the web are marked unverified and link to the supplier's own site.",
+    mock: (
+      <Card label="Example · supplier comparison">
+        <div className="space-y-2">
+          {[
+            { name: "Supplier A", tag: "Verified", tone: "good" as Tone, detail: "$50.00 · 2 days" },
+            { name: "Supplier B", tag: "Verified", tone: "good" as Tone, detail: "$54.20 · 5 days" },
+            {
+              name: "Supplier C",
+              tag: "Web, unverified",
+              tone: "warn" as Tone,
+              detail: "$47.90 · lead time assumed",
+            },
+          ].map((r) => (
+            <div
+              key={r.name}
+              className="flex items-center justify-between gap-3 border-b border-white/5 pb-2 text-sm text-white/70 last:border-0 last:pb-0"
+            >
+              <span className="flex flex-wrap items-center gap-2">
+                {r.name}
+                <Pill tone={r.tone}>{r.tag}</Pill>
+              </span>
+              <span className="text-[11px] text-white/50">{r.detail}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+    ),
+  },
+  {
+    id: "compare",
+    num: "03",
+    label: "Compare",
+    title: "One plan, not nine quotes.",
+    body: "Metis ranks plans on total cost, with price, tax and shipping converted to your currency, and on lead time against your date. It explains its pick and shows alternatives, including a split across suppliers when no single one covers everything.",
+    mock: (
+      <Card label="Example · recommended plan">
+        <div className="mb-3 flex items-center justify-between text-sm">
+          <span className="font-medium text-white">Single supplier</span>
+          <span className="rounded-full bg-[#3d6bff] px-2.5 py-1 text-[11px] font-medium text-white">
+            Recommended
+          </span>
+        </div>
+        <div className="space-y-1 text-[13px] text-white/60">
+          <div>Cheapest · fastest · arrives 12d before deadline</div>
+          <div>2 alternative plans available</div>
+        </div>
+      </Card>
+    ),
+  },
+  {
+    id: "route",
+    num: "04",
+    label: "Route risk",
+    title: "Know the route before you commit.",
+    body: "Pick the supplier's region and your destination. Metis shows disruption on the lane from public news, so a blocked strait doesn't surprise you after you've ordered. Coverage is growing and currently focuses on key sea chokepoints.",
+    mock: (
+      <Card label="Example · lane check">
+        <div className="mb-3 flex items-center justify-between text-sm">
+          <span className="font-medium text-white">Sea freight</span>
+          <Pill tone="warn">Elevated</Pill>
+        </div>
+        <div className="mb-3 flex flex-wrap gap-2">
+          <Pill tone="warn">Bab-el-Mandeb Strait</Pill>
+          <Pill tone="good">Suez Canal</Pill>
+        </div>
+        <div className="text-[13px] text-white/60">
+          Air: no tracked chokepoints, so no data. Road: not viable.
+        </div>
+      </Card>
+    ),
+  },
+  {
+    id: "approve",
+    num: "05",
+    label: "Approve",
+    title: "Nothing goes out until you approve.",
+    body: "Review the plan and approve it. Metis then sends RFQs to the chosen suppliers, who reply from their own portal. You can also order straight from catalog suppliers.",
+    mock: (
+      <Card label="Example · approval">
+        <div className="flex items-center justify-between">
+          <div className="text-sm text-white/70">Plan total: $1,240</div>
+          <span className="rounded-full bg-[#3d6bff] px-3 py-1.5 text-[11px] font-medium text-white">
+            Approve this plan
+          </span>
+        </div>
+      </Card>
+    ),
+  },
+  {
+    id: "status",
+    num: "06",
+    label: "Status",
+    title: "See where each order stands.",
+    body: "Follow every request and RFQ in one place, and get an email when a supplier ships your order.",
+    mock: (
+      <Card label="Example · order status">
+        <div className="space-y-2 text-[13px] text-white/60">
+          <div><span className="text-[#7aa4ff]">✓</span> RFQ sent</div>
+          <div><span className="text-[#7aa4ff]">✓</span> Quote received</div>
+          <div><span className="text-[#7aa4ff]">✓</span> Order confirmed</div>
+          <div className="text-white/40">Shipped: you get an email</div>
+        </div>
+      </Card>
+    ),
+  },
+];
 
 export default function Home() {
   // Initialise the Cal.com popup once; every BookCallButton on the page picks it up.
@@ -293,275 +568,143 @@ export default function Home() {
     })();
   }, []);
 
-  const steps: Step[] = [
-    {
-      num: "01",
-      label: "The ask",
-      title: "Say what you need, once.",
-      body: "Describe the part in plain language, with the quantity and the date it has to land. That's the whole request. No forms, no procurement portal.",
-      mock: (
-        <Card label="Example · new request">
-          <div className="mb-4 text-sm text-white/80">
-            &ldquo;200 units, M4 stainless bolts, need by the 18th.&rdquo;
-          </div>
-          <Pill tone="good">Received — sourcing started</Pill>
-        </Card>
-      ),
-    },
-    {
-      num: "02",
-      label: "Sourcing",
-      title: "Suppliers found and compared for you.",
-      body: "Metis searches registered suppliers and the public web, then builds one comparison across price, lead time, minimum order quantity and your deadline. Offers found on the web are marked unverified and link to the supplier's own site.",
-      mock: (
-        <Card>
-          <div className="space-y-2">
-            {[
-              { name: "Supplier A", tag: "Verified", tone: "good" as Tone, detail: "$50.00 · 2 days" },
-              { name: "Supplier B", tag: "Verified", tone: "good" as Tone, detail: "$54.20 · 5 days" },
-              { name: "Supplier C", tag: "Web, unverified", tone: "warn" as Tone, detail: "$47.90 · lead time assumed" },
-            ].map((r) => (
-              <div
-                key={r.name}
-                className="flex items-center justify-between gap-3 border-b border-white/5 pb-2 text-sm text-white/70 last:border-0 last:pb-0"
-              >
-                <span className="flex flex-wrap items-center gap-2">
-                  {r.name}
-                  <Pill tone={r.tone}>{r.tag}</Pill>
-                </span>
-                <span className="text-[11px] text-white/50">{r.detail}</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      ),
-    },
-    {
-      num: "03",
-      label: "Compare",
-      title: "One plan, not nine quotes.",
-      body: "Metis ranks plans on total cost, with price, tax and shipping converted to your currency, and on lead time against your date. It explains its pick and shows alternatives, including a split across suppliers when no single one covers everything.",
-      mock: (
-        <Card>
-          <div className="mb-3 flex items-center justify-between text-sm">
-            <span className="font-medium text-white">Single supplier</span>
-            <span className="rounded-full bg-[#3d6bff] px-2.5 py-1 text-[11px] font-medium text-white">
-              Recommended
-            </span>
-          </div>
-          <div className="space-y-1 text-[13px] text-white/60">
-            <div>Cheapest · fastest · arrives 12d before deadline</div>
-            <div>2 alternative plans available</div>
-          </div>
-        </Card>
-      ),
-    },
-    {
-      num: "04",
-      label: "Route risk",
-      title: "Know the route before you commit.",
-      body: "Pick the supplier's region and your destination. Metis shows disruption on the lane from public news, so a blocked strait doesn't surprise you after you've ordered. Coverage is growing and currently focuses on key sea chokepoints.",
-      mock: (
-        <Card>
-          <div className="mb-3 flex items-center justify-between text-sm">
-            <span className="font-medium text-white">Sea freight</span>
-            <Pill tone="warn">Elevated</Pill>
-          </div>
-          <div className="mb-3 flex flex-wrap gap-2">
-            <Pill tone="warn">Bab-el-Mandeb Strait</Pill>
-            <Pill tone="good">Suez Canal</Pill>
-          </div>
-          <div className="text-[13px] text-white/60">
-            Air: no tracked chokepoints, so no data. Road: not viable.
-          </div>
-        </Card>
-      ),
-    },
-    {
-      num: "05",
-      label: "Approve",
-      title: "Nothing goes out until you approve.",
-      body: "Review the plan and approve it. Metis then sends RFQs to the chosen suppliers, who reply from their own portal. You can also order straight from catalog suppliers.",
-      mock: (
-        <Card>
-          <div className="flex items-center justify-between">
-            <div className="text-sm text-white/70">Plan total: $1,240</div>
-            <span className="rounded-full bg-[#3d6bff] px-3 py-1.5 text-[11px] font-medium text-white">
-              Approve this plan
-            </span>
-          </div>
-        </Card>
-      ),
-    },
-    {
-      num: "06",
-      label: "Status",
-      title: "See where each order stands.",
-      body: "Follow every request and RFQ in one place, and get an email when a supplier ships your order.",
-      mock: (
-        <Card>
-          <div className="space-y-2 text-[13px] text-white/60">
-            <div><span className="text-[#7aa4ff]">✓</span> RFQ sent</div>
-            <div><span className="text-[#7aa4ff]">✓</span> Quote received</div>
-            <div><span className="text-[#7aa4ff]">✓</span> Order confirmed</div>
-            <div className="text-white/40">Shipped: you get an email</div>
-          </div>
-        </Card>
-      ),
-    },
-  ];
+  const active = useActiveSection(ALL_IDS);
 
   return (
     <div
-      className={`${spaceGrotesk.variable} ${inter.variable} min-h-screen bg-black text-white`}
-      style={{ fontFamily: "var(--font-body)" }}
+      className={`${inter.variable} ${plexMono.variable} min-h-screen text-white`}
+      style={{ fontFamily: "var(--font-body)", background: "#0e0e0f" }}
     >
       {/* The layout reserves space at the bottom for the floating dock. That space shows the
-          body background, which is white, so paint it black while this page is mounted.
-          Rendered with the page, so there is no flash and it disappears when you navigate away. */}
-      <style>{"html, body { background: #000; }"}</style>
+          body background, which is white, so paint it black while this page is mounted. */}
+      <style>{`
+        html, html.dark, body, html.dark body { background: #0e0e0f !important; }
+        @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+      `}</style>
 
-      {/* Logo, top-left. Image file must live at apps/web/public/metis-icon.png */}
-      <Link
-        href="/"
-        aria-label="Metis home"
-        className={`fixed top-5 left-6 z-20 flex items-center gap-3 rounded ${focusRing}`}
-      >
-        <Image src="/metis-icon.png" alt="" width={36} height={36} priority />
-        <span
-          className="text-[15px] font-bold tracking-[0.3em] text-white"
-          style={{ fontFamily: "var(--font-display)" }}
-        >
-          METIS
-        </span>
-      </Link>
-
-      <Link
-        href={TRY_LIVE_HREF}
-        className={`fixed top-5 right-6 z-20 rounded text-[13px] text-white/60 transition-colors hover:text-white ${focusRing}`}
-      >
-        Try free . no login
-      </Link>
-
-      {/* HERO: text on the left, demo video on the right (stacks on mobile) */}
-      <section className="max-w-[1100px] mx-auto px-6 pt-28 pb-24">
-        <Reveal>
-          <div className="grid grid-cols-1 items-center gap-12 text-center lg:grid-cols-[1fr_460px] lg:text-left">
-            <div>
-              <div className="inline-flex items-center gap-2 text-[13px] text-white/50 border border-[#3d6bff]/30 bg-[#3d6bff]/[0.06] rounded-full px-3.5 py-1.5 mb-8">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#3d6bff] shadow-[0_0_8px_1px_#3d6bff]" />
-                For teams that source physical parts
-              </div>
-              <h1
-                className="font-semibold tracking-tight leading-[1.05] text-[42px] md:text-[56px] mb-6"
-                style={{ fontFamily: "var(--font-display)" }}
-              >
-                Procurement, without the chase.
-              </h1>
-              <p className="text-white/50 text-lg max-w-[560px] mx-auto lg:mx-0 mb-10 leading-relaxed">
-                Describe the part, the quantity and the date. Metis finds suppliers in our network
-                and on the web, compares them on price, lead time and your deadline, checks the
-                shipping route for disruption, and waits for your approval before anything goes
-                out.
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
-                <BookCallButton>Book a walkthrough</BookCallButton>
-                <Cta href={TRY_LIVE_HREF} variant="secondary">
-                  Try free · no login
-                </Cta>
-              </div>
-              <p className="mt-4 text-[13px] text-white/40">
-                20 minutes with the founder · a few free pilot spots open
-              </p>
-              <p className="mt-6 text-[14px] text-white/50">
-                Selling parts?{" "}
-                <Link
-                  href={SUPPLIER_REGISTER_HREF}
-                  className={`rounded text-[#7aa4ff] underline underline-offset-4 hover:text-white ${focusRing}`}
-                >
-                  Register as a supplier
-                </Link>
-              </p>
-            </div>
-
-            {/* Hero demo video: apps/web/public/demos/hero.webm */}
-            <div className="mx-auto w-full max-w-[460px]">
-              <Demo src="/demos/hero.webm" priority />
-            </div>
-          </div>
-        </Reveal>
-      </section>
-
-      {/* NUMBERED STORY */}
-      <section className="border-t border-white/10">
-        {steps.map((step, i) => (
-          <div
-            key={step.num}
-            className="border-b border-white/10 max-w-[1100px] mx-auto px-6 py-24"
-          >
-            <Reveal>
-              <div
-                className={`grid grid-cols-1 md:grid-cols-2 gap-12 items-center ${
-                  i % 2 === 1 ? "md:[&>*:first-child]:order-2" : ""
-                }`}
-              >
-                <div>
-                  <div
-                    className="text-sm text-[#7aa4ff] mb-4 tracking-wide"
-                    style={{ fontFamily: "var(--font-display)" }}
-                  >
-                    {step.num} · {step.label}
-                  </div>
-                  <h2
-                    className="font-semibold tracking-tight text-[28px] md:text-[36px] mb-4 leading-tight"
-                    style={{ fontFamily: "var(--font-display)" }}
-                  >
-                    {step.title}
-                  </h2>
-                  <p className="text-white/50 text-[16px] leading-relaxed max-w-[440px]">
-                    {step.body}
-                  </p>
-                </div>
-                <div>{step.mock}</div>
-              </div>
-            </Reveal>
-          </div>
-        ))}
-      </section>
-
-      {/* FOR SUPPLIERS */}
-      <section id="suppliers" className="border-b border-white/10">
-        <div className="max-w-[1100px] mx-auto px-6 py-24">
-          <Reveal>
-            <div className="max-w-[640px]">
-              <div
-                className="text-sm text-[#7aa4ff] mb-4 tracking-wide"
-                style={{ fontFamily: "var(--font-display)" }}
+      {/* TOP BAR: logo left, one primary action right */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0e0e0f]/90 backdrop-blur">
+        <div className="flex h-16 items-center justify-between px-6 lg:px-[90px]">
+          <div className="flex items-center gap-8">
+            <Link
+              href="/"
+              aria-label="Metis home"
+              className={`flex items-center gap-3 rounded ${focusRing}`}
+            >
+              <Image src="/metis-icon.png" alt="" width={32} height={32} priority />
+              <span className="text-[14px] font-semibold tracking-[0.3em]" style={mono}>
+                METIS
+              </span>
+            </Link>
+            <nav aria-label="Main" className="hidden items-center gap-6 text-[14px] text-white/60 md:flex">
+              <a href="#ask" className={`rounded transition-colors hover:text-white ${focusRing}`}>
+                How it works
+              </a>
+              <a
+                href="#suppliers"
+                className={`rounded transition-colors hover:text-white ${focusRing}`}
               >
                 For suppliers
+              </a>
+              <a href="#pilot" className={`rounded transition-colors hover:text-white ${focusRing}`}>
+                Pilot
+              </a>
+            </nav>
+          </div>
+          <div className="flex items-center gap-5">
+            <Link
+              href={TRY_LIVE_HREF}
+              className={`hidden rounded text-[14px] text-white/60 transition-colors hover:text-white sm:inline ${focusRing}`}
+            >
+              Try free, no login
+            </Link>
+            <BookCallButton size="sm">Book a walkthrough</BookCallButton>
+          </div>
+        </div>
+      </header>
+
+      <div className="flex px-6 lg:px-[90px]">
+        {/* LEFT OUTLINE (desktop only) */}
+        <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-[260px] shrink-0 self-start overflow-y-auto py-10 pr-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:block">
+          <Sidebar active={active} />
+        </aside>
+
+        <main className="min-w-0 max-w-[1100px] flex-1 lg:pl-24">
+          {/* HERO */}
+          <section className="pb-20 pt-14 md:pt-24">
+            <Eyebrow>For teams that source physical parts</Eyebrow>
+            <h1 className="mb-8 max-w-[900px] text-[40px] font-light leading-[1.1] tracking-[-0.02em] md:text-[64px]">
+              Sourcing for physical parts, ready for your approval.
+            </h1>
+            <p className="mb-10 max-w-[900px] text-[20px] font-light leading-[1.6] text-white/60 md:text-[24px]">
+              Describe the part, the quantity and the date. Metis searches registered suppliers and the
+              public web, compares them on price, lead time and your deadline, and checks the
+              shipping route for disruption. Nothing goes out until you approve.
+            </p>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+              <BookCallButton>Book a walkthrough</BookCallButton>
+              <TextLink href={TRY_LIVE_HREF}>Or try it free, no login</TextLink>
+            </div>
+            <p className="mt-4 text-[13px] text-white/45">
+              20 minutes with the founder. A few free pilot spots are open.
+            </p>
+
+            {/* Hero demo video: apps/web/public/demos/hero.webm */}
+            <div className="mt-14 max-w-[960px]">
+              <Demo src="/demos/hero.webm" priority />
+            </div>
+          </section>
+
+          {/* OVERVIEW */}
+          <Section id="problem">
+            <Eyebrow>The problem</Eyebrow>
+            <H2>Procurement teams spend more time chasing quotes than choosing between them.</H2>
+            <Body>
+              I&apos;ve worked on Oracle procurement and supply chain systems, and the real work
+              still happens in email and spreadsheets.
+            </Body>
+          </Section>
+
+          <Section id="approach">
+            <Eyebrow>The approach</Eyebrow>
+            <H2>Metis does the legwork and leaves the decision to you.</H2>
+            <Body>
+              You describe the part once. Metis finds suppliers, builds one comparison, checks the
+              route, and stops for your approval before any RFQ is sent.
+            </Body>
+          </Section>
+
+          {/* NUMBERED STORY: a real sequence, so the numbers stay */}
+          {STEPS.map((step) => (
+            <Section key={step.id} id={step.id}>
+              <Eyebrow num={step.num}>{step.label}</Eyebrow>
+              <H2>{step.title}</H2>
+              <div className="mb-8">
+                <Body>{step.body}</Body>
               </div>
-              <h2
-                className="font-semibold tracking-tight text-[28px] md:text-[36px] mb-4 leading-tight"
-                style={{ fontFamily: "var(--font-display)" }}
-              >
-                Showcase your products to buyers.
-              </h2>
-              <p className="text-white/50 text-[16px] leading-relaxed">
-                Register your business and list your products with price, minimum order quantity
-                and lead time. Buyers searching for your parts will find them. When a buyer sends
-                an RFQ, you get an email and reply with your quote from your dashboard. Listing is
-                free during the pilot.
-              </p>
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <Cta href={SUPPLIER_REGISTER_HREF}>Register as a supplier</Cta>
-                <Cta href={SUPPLIER_LOGIN_HREF} variant="secondary">
-                  Supplier log in
-                </Cta>
-              </div>
+              {step.mock}
+            </Section>
+          ))}
+
+          {/* FOR SUPPLIERS */}
+          <Section id="suppliers">
+            <Eyebrow>For suppliers</Eyebrow>
+            <H2>Showcase your products to buyers.</H2>
+            <Body>
+              Register your business and list your products with price, minimum order quantity and
+              lead time. Buyers searching for your parts will find them. When a buyer sends an RFQ,
+              you get an email and reply with your quote from your dashboard. Listing is free
+              during the pilot.
+            </Body>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Cta href={SUPPLIER_REGISTER_HREF}>Register as a supplier</Cta>
+              <Cta href={SUPPLIER_LOGIN_HREF} variant="secondary">
+                Supplier log in
+              </Cta>
             </div>
 
             {/* Supplier dashboard screenshot: apps/web/public/demos/supplier-dashboard.png */}
-            <div className="mt-14">
+            <div className="mt-12">
               <Shot
                 src="/demos/supplier-dashboard.png"
                 alt="Metis supplier dashboard showing open RFQs, quote activity and profile health"
@@ -570,61 +713,120 @@ export default function Home() {
                 label="Real screenshot · supplier dashboard"
               />
             </div>
-          </Reveal>
-        </div>
-      </section>
+          </Section>
 
-      {/* WHY */}
-      <section id="manifesto" className="max-w-[760px] mx-auto px-6 py-28">
-        <Reveal>
-          <div className="text-sm text-[#7aa4ff] mb-5 tracking-wide">Why Metis exists</div>
-          <h2
-            className="font-semibold text-[26px] md:text-[34px] leading-relaxed tracking-tight"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            Procurement teams spend more time chasing quotes than choosing between them.{" "}
-            <span className="text-white/40">
-              I&apos;ve worked on Oracle procurement and supply chain systems, and the real work
-              still happens in email and spreadsheets.
-            </span>{" "}
-            Metis does the legwork and leaves the decision to you.
-          </h2>
-        </Reveal>
-      </section>
+          {/* PILOT */}
+          <Section id="pilot">
+            <Eyebrow>Free pilot</Eyebrow>
+            <H2>Free for 4 to 6 weeks, for a small number of teams.</H2>
+            <Body>
+              I&apos;ll run your first 3 real sourcing requests with you. In return, I ask for a
+              short weekly call about what worked and what didn&apos;t.
+            </Body>
+            <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4">
+              <BookCallButton>Book a walkthrough</BookCallButton>
+              <TextLink href={TRY_LIVE_HREF}>Or try it free, no login</TextLink>
+            </div>
+          </Section>
 
-      {/* PILOT */}
-      <section id="pilot" className="border-t border-white/10 py-28 text-center px-6">
-        <Reveal>
-          <h2
-            className="font-semibold text-[30px] md:text-[44px] tracking-tight mb-5 max-w-[720px] mx-auto"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            Free for 4 to 6 weeks, for a small number of teams.
-          </h2>
-          <p className="text-white/50 text-base mb-9 max-w-[520px] mx-auto leading-relaxed">
-            I&apos;ll run your first 3 real sourcing requests with you. In return, I ask for a short
-            weekly call about what worked and what didn&apos;t.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <BookCallButton>Book a walkthrough</BookCallButton>
-            <Cta href={TRY_LIVE_HREF} variant="secondary">
-              Try free · no login
-            </Cta>
-          </div>
-        </Reveal>
-      </section>
-
-      <footer className="border-t border-white/10 py-8 px-6">
-        <div className="max-w-[1100px] mx-auto flex flex-col md:flex-row justify-between items-center gap-3 text-[13px] text-white/50">
-          <div>© 2026 Metis</div>
-          <a
-            href={`mailto:${CONTACT_EMAIL}`}
-            className={`rounded underline-offset-4 hover:text-white hover:underline ${focusRing}`}
-          >
-            {CONTACT_EMAIL}
-          </a>
-        </div>
-      </footer>
+          {/* FOOTER */}
+          <footer className="border-t border-white/10 py-12">
+            <div className="grid grid-cols-2 gap-10 text-[14px] sm:grid-cols-4">
+              <div>
+                <div
+                  className="mb-3 text-[11px] uppercase tracking-[0.14em] text-white/40"
+                  style={mono}
+                >
+                  Product
+                </div>
+                <ul className="space-y-2 text-white/60">
+                  <li>
+                    <Link href={TRY_LIVE_HREF} className={`rounded hover:text-white ${focusRing}`}>
+                      Try free
+                    </Link>
+                  </li>
+                  <li>
+                    <a href="#ask" className={`rounded hover:text-white ${focusRing}`}>
+                      How it works
+                    </a>
+                  </li>
+                </ul>
+              </div>
+              <div>
+                <div
+                  className="mb-3 text-[11px] uppercase tracking-[0.14em] text-white/40"
+                  style={mono}
+                >
+                  Suppliers
+                </div>
+                <ul className="space-y-2 text-white/60">
+                  <li>
+                    <Link
+                      href={SUPPLIER_REGISTER_HREF}
+                      className={`rounded hover:text-white ${focusRing}`}
+                    >
+                      Register
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      href={SUPPLIER_LOGIN_HREF}
+                      className={`rounded hover:text-white ${focusRing}`}
+                    >
+                      Log in
+                    </Link>
+                  </li>
+                </ul>
+              </div>
+              <div>
+                <div
+                  className="mb-3 text-[11px] uppercase tracking-[0.14em] text-white/40"
+                  style={mono}
+                >
+                  Contact
+                </div>
+                <a
+                  href={`mailto:${CONTACT_EMAIL}`}
+                  className={`break-all rounded text-white/60 underline-offset-4 hover:text-white hover:underline ${focusRing}`}
+                >
+                  {CONTACT_EMAIL}
+                </a>
+              </div>
+              <div>
+                <div
+                  className="mb-3 text-[11px] uppercase tracking-[0.14em] text-white/40"
+                  style={mono}
+                >
+                  Social
+                </div>
+                <ul className="space-y-2 text-white/60">
+                  <li>
+                    <a
+                      href={LINKEDIN_HREF}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`rounded hover:text-white ${focusRing}`}
+                    >
+                      LinkedIn
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href={X_HREF}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`rounded hover:text-white ${focusRing}`}
+                    >
+                      X
+                    </a>
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div className="mt-12 text-[13px] text-white/45">© 2026 Metis</div>
+          </footer>
+        </main>
+      </div>
     </div>
   );
 }

@@ -11,12 +11,20 @@ import {
   MapPin,
   ShieldCheck,
   ArrowRight,
+  Search,
+  Scale,
+  Route,
 } from "lucide-react";
 import { COUNTRIES } from "../../../lib/countries";
 import { registerProcurer } from "../../../lib/procurerAuthApi";
 
+// Paints the page, and the strip behind the dock, the same charcoal as the home page.
+// Only applies while this page is mounted.
+const PAGE_BG_CSS = "html, html.dark, body, html.dark body { background: #0e0e0f !important; }";
+
+// In dark mode the inputs sit on a faint lift instead of the old navy fill.
 const inputClass =
-  "w-full rounded-lg border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C]";
+  "w-full rounded-lg border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C] dark:!border-white/15 dark:!bg-white/[0.04] dark:!text-white";
 
 const inputWithIconClass = `${inputClass} pl-10`;
 
@@ -56,7 +64,7 @@ function StepCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-5">
+    <section className="space-y-5 rounded-2xl border border-neutral-200 bg-white p-6 dark:!border-white/10 dark:!bg-transparent">
       <div className="flex items-start gap-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EA580C]/10 text-[#EA580C]">
           <Icon size={16} />
@@ -72,26 +80,80 @@ function StepCard({
   );
 }
 
+const PANEL_POINTS = [
+  {
+    icon: Search,
+    title: "Suppliers found for you",
+    body: "Registered suppliers and the public web, searched from one request.",
+  },
+  {
+    icon: Scale,
+    title: "One comparison, not nine quotes",
+    body: "Price, lead time and your deadline, side by side.",
+  },
+  {
+    icon: Route,
+    title: "Route risk checked",
+    body: "See disruption on the shipping lane before you order.",
+  },
+];
+
+const PANEL_OFFERS = [
+  { name: "Supplier A", tag: "Verified", good: true, detail: "$50.00 · 2 days" },
+  { name: "Supplier B", tag: "Verified", good: true, detail: "$54.20 · 5 days" },
+  { name: "Supplier C", tag: "Web, unverified", good: false, detail: "$47.90 · lead time assumed" },
+];
+
 function HeroPanel() {
   return (
-    <div className="hidden lg:flex sticky top-8 h-[calc(100vh-4rem)] max-h-[820px] flex-col justify-end overflow-hidden rounded-2xl bg-gradient-to-b from-[#ffe8d8] to-[#ffc79b]">
-      <div className="relative m-6 rounded-xl bg-neutral-900/90 p-6 text-white backdrop-blur">
-        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#EA580C]">
-          <Briefcase size={16} />
-        </span>
-        <p className="mt-4 text-xs font-medium tracking-wide text-white/60">
-          Build with confidence
-        </p>
-        <h2 className="mt-1 text-xl font-semibold leading-snug">
-          Buy from a better supply chain.
-        </h2>
-        <p className="mt-2 text-sm text-white/70">
-          Join a network of buyers who compare offers, send quotes, and close orders faster.
-        </p>
-        <div className="mt-4 flex items-center gap-1.5 border-t border-white/10 pt-3 text-xs text-white/60">
-          <ShieldCheck size={13} />
-          Secure registration · Free to join
+    <div className="sticky top-8 hidden self-start overflow-hidden rounded-2xl border border-white/10 bg-[#161618] p-8 text-white lg:block">
+      <p className="text-xs font-medium tracking-wide text-white/50">Build with confidence</p>
+      <h2 className="mt-2 text-2xl font-semibold leading-snug">Buy from a better supply chain.</h2>
+
+      <ul className="mt-8 space-y-5">
+        {PANEL_POINTS.map(({ icon: Icon, title, body }) => (
+          <li key={title} className="flex items-start gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EA580C]/15 text-[#EA580C]">
+              <Icon size={16} />
+            </span>
+            <div>
+              <p className="text-sm font-medium">{title}</p>
+              <p className="mt-0.5 text-[13px] leading-relaxed text-white/55">{body}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {/* Example only: labelled so nobody mistakes it for a real result */}
+      <div aria-hidden="true" className="mt-8 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+        <p className="mb-3 text-[11px] text-white/45">Example · supplier comparison</p>
+        <div className="space-y-2">
+          {PANEL_OFFERS.map((o) => (
+            <div
+              key={o.name}
+              className="flex items-center justify-between gap-3 border-b border-white/5 pb-2 text-[13px] text-white/70 last:border-0 last:pb-0"
+            >
+              <span className="flex flex-wrap items-center gap-2">
+                {o.name}
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                    o.good
+                      ? "border-[#EA580C]/30 bg-[#EA580C]/15 text-[#fb923c]"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                  }`}
+                >
+                  {o.tag}
+                </span>
+              </span>
+              <span className="text-[11px] text-white/50">{o.detail}</span>
+            </div>
+          ))}
         </div>
+      </div>
+
+      <div className="mt-6 flex items-center gap-1.5 border-t border-white/10 pt-4 text-xs text-white/50">
+        <ShieldCheck size={13} />
+        Secure registration · Free to join
       </div>
     </div>
   );
@@ -167,8 +229,9 @@ export default function ProcurerRegisterPage() {
   if (isSuccess) {
     return (
       <main className="mx-auto max-w-6xl px-6 py-16">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-          <div className="rounded-2xl border border-green-200 bg-green-50 p-8 text-center space-y-3">
+        <style>{PAGE_BG_CSS}</style>
+        <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-2">
+          <div className="space-y-3 rounded-2xl border border-green-200 bg-green-50 p-8 text-center">
             <CheckCircle2 size={32} className="mx-auto text-green-600" />
             <h1 className="text-lg font-semibold text-neutral-900">Account created</h1>
             <p className="text-sm text-neutral-600">
@@ -182,27 +245,31 @@ export default function ProcurerRegisterPage() {
   }
 
   return (
-    <main className="min-h-screen bg-white">
+    // min-h leaves room for the layout's pb-28 (7rem), so the page is exactly one screen tall
+    // when the content is short, instead of always scrolling.
+    <main className="min-h-[calc(100vh-7rem)] bg-white dark:!bg-[#0e0e0f]">
+      <style>{PAGE_BG_CSS}</style>
+
       {/* Top bar */}
-      <header className="border-b border-neutral-100">
-  <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-    <Link
-      href="/"
-      className="text-sm font-bold uppercase tracking-[0.3em] text-neutral-900"
-    >
-      Metis
-    </Link>
-    <p className="text-sm text-neutral-500">
-      Already have an account?{" "}
-      <Link href="/procurement/login" className="font-medium text-[#EA580C] hover:underline">
-        Sign in
-      </Link>
-    </p>
-  </div>
-</header>
+      <header className="border-b border-neutral-100 dark:!border-white/10">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+          <Link
+            href="/"
+            className="text-sm font-bold uppercase tracking-[0.3em] text-neutral-900"
+          >
+            Metis
+          </Link>
+          <p className="text-sm text-neutral-500">
+            Already have an account?{" "}
+            <Link href="/procurement/login" className="font-medium text-[#EA580C] hover:underline">
+              Sign in
+            </Link>
+          </p>
+        </div>
+      </header>
 
       <div className="mx-auto max-w-6xl px-6 py-12">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-start">
+        <div className="grid grid-cols-1 items-start gap-12 lg:grid-cols-2">
           {/* Left: form */}
           <div className="space-y-8">
             <div>
@@ -218,8 +285,8 @@ export default function ProcurerRegisterPage() {
               <div className="mt-6 flex items-center gap-3">
                 <div className="flex flex-1 gap-1.5">
                   <div className="h-1.5 flex-1 rounded-full bg-[#EA580C]" />
-                  <div className="h-1.5 flex-1 rounded-full bg-neutral-200" />
-                  <div className="h-1.5 flex-1 rounded-full bg-neutral-200" />
+                  <div className="h-1.5 flex-1 rounded-full bg-neutral-200 dark:!bg-white/15" />
+                  <div className="h-1.5 flex-1 rounded-full bg-neutral-200 dark:!bg-white/15" />
                 </div>
                 <span className="text-xs text-neutral-400">1 of 3</span>
               </div>
