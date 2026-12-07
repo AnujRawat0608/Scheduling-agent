@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, Loader2, Minus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronRight, Minus } from "lucide-react";
 import type { ProcurementSnapshot, RiskAssessment } from "../lib/procurementApi";
 
 type AgentState = ProcurementSnapshot["state"];
@@ -123,7 +124,7 @@ function buildSteps(status?: string, state?: AgentState): Step[] {
   return steps;
 }
 
-/** One-line recap shown next to the heading when the panel is collapsed. */
+/** One-line recap shown next to the "Thought for Ns" label when collapsed. */
 function headline(state?: AgentState): string {
   const items = state?.request?.lineItems ?? [];
   const lineQuotes = state?.lineItemQuotes ?? [];
@@ -139,72 +140,92 @@ function headline(state?: AgentState): string {
 }
 
 export function AgentActivity({ status, state }: { status?: string; state?: AgentState }) {
-  // The page already shows its own failure message.
-  if (status === "failed") return null;
+  // Hooks first, before any early return.
+  const [open, setOpen] = useState(false);
+  const startedAt = useRef<number | null>(null);
+  const [seconds, setSeconds] = useState<number | null>(null);
 
   const current = stageIndex(status);
   const finished = current >= 3;
+
+  // Time how long the agent was visibly working in this session.
+  useEffect(() => {
+    if (!finished && startedAt.current === null) startedAt.current = Date.now();
+    if (finished && startedAt.current !== null && seconds === null) {
+      setSeconds(Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)));
+    }
+  }, [finished, seconds]);
+
+  // The page already shows its own failure message.
+  if (status === "failed") return null;
+
   const steps = buildSteps(status, state);
 
-  const list = (
-    <ol className="space-y-2.5">
-      {steps.map((step, i) => {
-        if (step.stage > current) return null; // steps appear as the agent reaches them
-        const done = step.stage < current || finished;
-        return (
-          <li key={i} className="flex items-start gap-2.5">
-            <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
-              {done ? (
-                step.muted ? (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-neutral-200 text-neutral-500">
-                    <Minus size={10} strokeWidth={3} />
-                  </span>
-                ) : (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-green-500 text-white">
-                    <Check size={10} strokeWidth={3} />
-                  </span>
-                )
-              ) : (
-                <Loader2 size={14} className="animate-spin text-[#EA580C]" />
-              )}
-            </span>
-            <div className="min-w-0">
-              <p
-                className={`text-xs ${
-                  done ? (step.muted ? "text-neutral-500" : "text-neutral-600") : "font-medium text-neutral-900"
-                }`}
-              >
-                {done ? step.doneLabel : step.activeLabel}
-              </p>
-              {step.detail && <p className="mt-0.5 text-[11px] text-neutral-400">{step.detail}</p>}
-            </div>
-          </li>
-        );
-      })}
-    </ol>
-  );
-
-  if (finished) {
-    // Open while the buyer is deciding (review / needs info), then folds away once it's done.
-    const openByDefault = status === "awaiting_approval" || status === "needs_info";
-    const recap = headline(state);
+  // WORKING: one shimmering line showing the current step, nothing else.
+  if (!finished) {
+    const step = steps.find((s) => s.stage === current);
     return (
-      <details open={openByDefault} className="rounded-lg border border-neutral-200 bg-neutral-50/60">
-        <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 px-4 py-2.5 text-[11px] hover:text-neutral-700">
-          <span className="font-medium text-neutral-600">What the agent did</span>
-          {recap && <span className="text-neutral-400">· {recap}</span>}
-        </summary>
-        <div className="border-t border-neutral-100 p-4">{list}</div>
-      </details>
+      <>
+        <style>{`
+          .agent-shimmer {
+            background: linear-gradient(90deg, rgba(115,115,115,.45) 25%, rgba(115,115,115,1) 50%, rgba(115,115,115,.45) 75%);
+            background-size: 200% 100%;
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            animation: agent-shimmer 1.6s linear infinite;
+          }
+          @keyframes agent-shimmer { to { background-position: -200% 0; } }
+        `}</style>
+        <p className="agent-shimmer text-sm font-medium" aria-live="polite">
+          {step?.activeLabel ?? "Working on your request…"}
+        </p>
+      </>
     );
   }
 
+  // FINISHED: a tiny collapsed line. The steps are only shown if the buyer opens it.
+  const recap = headline(state);
   return (
-    <div className="rounded-lg border border-neutral-200 bg-neutral-50/60 p-4">
-      <div className="mb-3 flex items-center gap-2 text-xs font-medium text-neutral-700">
-        <span className="animate-pulse">Working on your request…</span>
-      </div>
-      {list}
+    <div className="text-xs text-neutral-500">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex items-center gap-1 font-medium transition hover:text-neutral-800"
+      >
+        <ChevronRight size={14} className={`transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+        {seconds ? `Thought for ${seconds}s` : "Thought process"}
+        {recap && <span className="font-normal text-neutral-400">· {recap}</span>}
+      </button>
+
+      {open && (
+        <ol className="mt-3 space-y-2.5 border-l border-neutral-200 pl-4">
+          {steps.map((step, i) => {
+            if (step.stage > current) return null;
+            return (
+              <li key={i} className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                  {step.muted ? (
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-neutral-200 text-neutral-500">
+                      <Minus size={10} strokeWidth={3} />
+                    </span>
+                  ) : (
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-green-500 text-white">
+                      <Check size={10} strokeWidth={3} />
+                    </span>
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className={`text-xs ${step.muted ? "text-neutral-500" : "text-neutral-600"}`}>
+                    {step.doneLabel}
+                  </p>
+                  {step.detail && <p className="mt-0.5 text-[11px] text-neutral-400">{step.detail}</p>}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </div>
   );
 }

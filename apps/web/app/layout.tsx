@@ -4,23 +4,11 @@ import "./globals.css";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Providers } from "./providers";
-import { Dock } from "./Dock";
+import { SidebarProvider, SidebarMenuButton, AppShell } from "./Sidebar";
+import { headerVisible } from "./navConfig";
 import { ProcurerUserMenu } from "../components/ProcurerUserMenu";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { Analytics } from "@vercel/analytics/next";
-
-// Pages that get the METIS bar. To add a new page, add its path here.
-const SHOW_ON = ["/procurement", "/catalog", "/supply-chain", "/suppliers"];
-
-// Pages inside those sections that must NOT get the bar (they have their own header).
-const HIDE_ON = [
-  "/procurement/login",
-  "/procurement/register",
-  "/procurement/forgot-password",
-  "/suppliers/login",
-  "/suppliers/register",
-  "/suppliers/forgot-password",
-];
 
 // Sections that belong to buyers. Only these get the buyer's profile menu.
 const BUYER_SECTIONS = ["/procurement", "/catalog"];
@@ -32,23 +20,25 @@ const THEME_SCRIPT = `try{if(localStorage.getItem("theme")!=="light")document.do
 function AppHeader() {
   const pathname = usePathname();
 
-  const show =
-    SHOW_ON.some((p) => pathname === p || pathname.startsWith(p + "/")) &&
-    !HIDE_ON.some((p) => pathname.startsWith(p));
-
-  if (!show) return null;
+  // Which pages get the bar is set in navConfig.ts
+  if (!headerVisible(pathname)) return null;
 
   const isBuyerPage = BUYER_SECTIONS.some((p) => pathname === p || pathname.startsWith(p + "/"));
 
   return (
     <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/90 backdrop-blur">
-      <div className="flex items-center justify-between px-6 py-3">
-        <Link
-          href={isBuyerPage ? "/procurement/new" : "/supply-chain"}
-          className="text-lg font-bold tracking-[0.2em] text-neutral-900"
-        >
-          METIS
-        </Link>
+      {/* h-14 is fixed on purpose: the sidebar starts right below it (top-14 in Sidebar.tsx). */}
+      <div className="flex h-14 items-center justify-between px-6">
+        <div className="flex items-center gap-3">
+          {/* Small screens only: opens the sidebar drawer */}
+          <SidebarMenuButton />
+          <Link
+            href={isBuyerPage ? "/procurement/new" : "/supply-chain"}
+            className="text-lg font-bold tracking-[0.2em] text-neutral-900"
+          >
+            METIS
+          </Link>
+        </div>
 
         <div className="flex items-center gap-4">
           {/* The supplier dashboard draws its own account controls (including a theme toggle)
@@ -57,6 +47,22 @@ function AppHeader() {
           {/* Supplier pages get their own menu later; no buyer profile on them. */}
           {isBuyerPage && (
             <>
+              {/* These open in a new tab so the buyer's current request stays where it is.
+                  Hidden on very small screens to keep the bar from overflowing. */}
+              <Link
+                href="/procurement/route-risk"
+                target="_blank"
+                className="hidden rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:border-neutral-300 sm:inline-block"
+              >
+                Route risk
+              </Link>
+              <Link
+                href="/procurement/risk-news"
+                target="_blank"
+                className="hidden rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:border-neutral-300 sm:inline-block"
+              >
+                Risk news
+              </Link>
               <Link
                 href="/procurement"
                 className="rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:border-neutral-300"
@@ -80,9 +86,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <Providers>
-          <AppHeader />
-          <main className="pb-28">{children}</main>
-          <Dock />
+          <SidebarProvider>
+            <AppHeader />
+            {/* AppShell renders the sidebar and the <main> that holds the page */}
+            <AppShell>{children}</AppShell>
+          </SidebarProvider>
         </Providers>
         <Analytics />
       </body>

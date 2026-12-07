@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -112,7 +112,7 @@ function Cta({
   const base = `inline-block rounded-sm px-5 py-3 text-[13px] font-medium uppercase tracking-[0.08em] transition-colors ${focusRing}`;
   const styles =
     variant === "primary"
-      ? "bg-white text-black hover:opacity-85"
+      ? "metis-primary bg-white text-black hover:opacity-85"
       : "border border-white/25 text-white hover:bg-white/10";
   return (
     <Link
@@ -139,7 +139,7 @@ function BookCallButton({
       type="button"
       data-cal-link={CAL_LINK}
       data-cal-config='{"layout":"month_view"}'
-      className={`inline-block rounded-sm bg-white ${pad} text-[13px] font-medium uppercase tracking-[0.08em] text-black transition-opacity hover:opacity-85 ${focusRing}`}
+      className={`metis-primary inline-block rounded-sm bg-white ${pad} text-[13px] font-medium uppercase tracking-[0.08em] text-black transition-opacity hover:opacity-85 ${focusRing}`}
       style={{ ...mono, backgroundColor: "#ffffff", color: "#000000", border: 0 }}
     >
       {children}
@@ -578,13 +578,13 @@ export default function Home() {
       {/* The layout reserves space at the bottom for the floating dock. That space shows the
           body background, which is white, so paint it black while this page is mounted. */}
       <style>{`
-        html, html.dark, body, html.dark body { background: #0e0e0f !important; }
-        @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+        html, html.dark, body, html.dark body { background: #0e0e0f !important; } html body aside.metis-outline.metis-outline { background: #0e0e0f !important; }
+        @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } } html body .metis-primary.metis-primary { background-color: #ffffff !important; color: #000000 !important; }
       `}</style>
 
       {/* TOP BAR: logo left, one primary action right */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0e0e0f]/90 backdrop-blur">
-        <div className="flex h-16 items-center justify-between px-6 lg:px-[90px]">
+        <div className="flex h-16 items-center justify-between px-6 lg:px-6">
           <div className="flex items-center gap-8">
             <Link
               href="/"
@@ -623,13 +623,13 @@ export default function Home() {
         </div>
       </header>
 
-      <div className="flex px-6 lg:px-[90px]">
+      <div className="flex px-6 lg:pl-0 lg:pr-6">
         {/* LEFT OUTLINE (desktop only) */}
-        <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-[260px] shrink-0 self-start overflow-y-auto py-10 pr-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:block">
+        <aside className="metis-outline lg:pl-6 sticky top-16 hidden h-[calc(100vh-4rem)] w-[260px] shrink-0 self-start overflow-y-auto py-10 pr-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:block !bg-transparent">
           <Sidebar active={active} />
         </aside>
 
-        <main className="min-w-0 max-w-[1100px] flex-1 lg:pl-24">
+        <main className="min-w-0 max-w-[1100px] flex-1 lg:pl-10">
           {/* HERO */}
           <section className="pb-20 pt-14 md:pt-24">
             <Eyebrow>For teams that source physical parts</Eyebrow>

@@ -8,16 +8,15 @@ import { formatMoney } from "../../../lib/format";
 import { useFxRates, useDisplayCurrency, convertAmount, DISPLAY_CURRENCIES } from "../../../lib/fxApi";
 import { hasProcurerToken, fetchCurrentProcurer, updateProcurerCountry } from "../../../lib/procurerAuthApi";
 import { parseBomFile, bomToPromptText } from "../../../lib/bomParser";
-import { GlobalRiskOverview } from "../../../components/GlobalRiskOverview";
 import { RiskAssessmentBadge } from "../../../components/RiskAssessmentBadge";
 import { SupplierBadge } from "../../../components/SupplierBadge";
-import { COUNTRIES } from "../../../lib/countries";
 import { findApprovalTarget, buildRfqMailHref } from "../../../lib/procurementSourcing";
-import { Paperclip, ArrowUp, X, ExternalLink, Check, ChevronDown, AlertTriangle, Calculator } from "lucide-react";
+import { ExternalLink, Check, ChevronDown, AlertTriangle } from "lucide-react";
 import { AgentActivity } from "../../../components/AgentActivity";
 import { RfqQuoteStatus } from "../../../components/RfqQuoteStatus";
 import { RiskNewsFeed } from "../../../components/RiskNews";
 import { SupplierTrustCell } from "../../../components/SupplierTrustCell";
+import { RequestComposer } from "../../../components/RequestComposer";
 
 import {
   createProcurementTask,
@@ -29,7 +28,6 @@ import {
   type RiskAssessment,
 } from "../../../lib/procurementApi";
 
-type SourceMode = "plm" | "bom" | "type";
 type Priority = "balanced" | "cheapest" | "fastest";
 // Which suppliers to search. Sent to the backend as `sourceMode`.
 type SearchScope = "registered" | "both" | "web";
@@ -74,7 +72,7 @@ function buildExamplePrompt(searchMode: string) {
 // Checking the start of the registered example avoids a mismatch if the date in it changes.
 const isExampleText = (t: string) =>
   t.trim() === "" || t === WEB_EXAMPLE || t.startsWith("We need 50 units of SanDisk");
-/** Mail link for a supplier found on the web (not registered). Falls back to their page when no email is known. */
+
 /** Link for a supplier found on the web: always the product page the result came from. */
 function webRfqHref(
   _item: { item: string; quantity: number },
@@ -201,7 +199,6 @@ function NewProcurementInner() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [mode, setMode] = useState<SourceMode>("type");
   const [text, setText] = useState("");
   // `items` is only set for Excel BOMs (shown in the file chip).
   const [attachedFile, setAttachedFile] = useState<{ name: string; content: string; items?: number } | null>(null);
@@ -242,6 +239,18 @@ function NewProcurementInner() {
 
   // The active request lives in the URL (?task=<id>), so it survives refresh, back and navigation.
   const activeTaskId = searchParams.get("task");
+
+  // With results showing, the page is exactly one screen tall and the results scroll inside it.
+  // Lock the window's own scrolling too, otherwise a second scrollbar appears next to the results one.
+  useEffect(() => {
+    if (!activeTaskId) return;
+    const html = document.documentElement;
+    const previous = html.style.overflow;
+    html.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = previous;
+    };
+  }, [activeTaskId]);
 
   // The prompt the buyer sent, shown above the results.
   const [submitted, setSubmitted] = useState<SubmittedRequest | null>(null);
@@ -395,8 +404,9 @@ function NewProcurementInner() {
   // Risk analysis needs the buyer's country, so sending is blocked until it is on their account.
   const needsCountry = useRiskAnalysis && !isLoadingBuyer && !buyerCountry;
 
+  // A request needs either some text or an attached BOM file.
   const canSubmit =
-    (mode === "bom" ? Boolean(attachedFile) : Boolean(text.trim())) &&
+    (attachedFile ? true : Boolean(text.trim())) &&
     !text.includes("[Date]") &&
     !scopeUsed &&
     !(useRiskAnalysis && (isLoadingBuyer || !buyerCountry));
@@ -529,14 +539,6 @@ function NewProcurementInner() {
     return byCountry?.[country] ?? null;
   };
 
-  // How many of this request's suppliers ship via an elevated or critical route (shown in the banner).
-  const affectedSuppliers = new Set(
-    (state?.lineItemQuotes ?? [])
-      .flatMap((l) => l.topQuotes)
-      .filter((q) => isFlagged(riskFor(q.supplierCountry)))
-      .map((q) => q.supplierId ?? q.supplierName)
-  ).size;
-
   // Once approved, the task leaves "awaiting_approval" and per-row actions are no longer valid.
   const isLocked = !!state && ["purchasing", "rfq_sent", "done"].includes(state.status);
   const isProcessing = !!state && ["extracting", "sourcing", "comparing"].includes(state.status);
@@ -553,11 +555,68 @@ function NewProcurementInner() {
   // Otherwise the general news feed at the bottom of the page is shown instead.
   const showLaneNews = state?.riskCheckStatus === "ok" && riskChokepointNames.length > 0;
 
+  // The request box. Shown under the heading before a request, and pinned to the bottom once results are showing.
+  const composer = (
+    <RequestComposer
+        compact={!!activeTaskId}
+        text={text}
+        onTextChange={setText}
+        onSubmit={handleSubmit}
+        canSubmit={canSubmit}
+        isSending={create.isPending}
+        allUsed={allUsed}
+        scopeUsed={scopeUsed}
+        usedScopes={usedScopes}
+        attachedFile={attachedFile}
+        onAttachClick={() => fileInputRef.current?.click()}
+        onRemoveFile={() => setAttachedFile(null)}
+        fileError={fileError}
+        priority={priority}
+        onPriorityChange={setPriority}
+        scope={scope}
+        onScopeChange={(next) => {
+          setScope(next);
+          // Swap the prompt only if it is empty or still an example.
+          if (isExampleText(text)) setText(buildExamplePrompt(next));
+        }}
+        countries={countries}
+        onCountriesChange={setCountries}
+        useRiskAnalysis={useRiskAnalysis}
+        onRiskChange={setUseRiskAnalysis}
+        isLoadingBuyer={isLoadingBuyer}
+        buyerCountry={buyerCountry}
+        needsCountry={needsCountry}
+        onSaveCountry={(c) => saveCountry.mutate(c)}
+        savingCountry={saveCountry.isPending}
+        saveCountryError={saveCountry.isError ? (saveCountry.error as Error).message : null}
+        sendError={create.isError ? (create.error as Error).message : null}
+        hasDatePlaceholder={text.includes("[Date]")}
+        examples={[
+          { label: "50 microSD cards for the hardware team", text: buildRegisteredExample(), scope: "registered" },
+          { label: "Motors for drones, web search", text: WEB_EXAMPLE, scope: "web" },
+        ]}
+        onPickExample={(ex) => {
+          setScope(ex.scope);
+          setText(ex.text);
+        }}
+      />
+  );
+
   return (
-    <main className="min-h-screen w-full bg-slate-100 px-6 pb-16 pt-8">
+    <main
+      className={`w-full bg-slate-100 ${
+        // Empty state: heading and request box sit lower, a bit above centre, like Claude's home screen.
+        // Raise or lower the 10vh to move them.
+        // With results showing: the page is exactly the screen height (3.5rem is the METIS bar). The results
+        // scroll in their own area and the request box sits below it, so nothing ever hides behind the box.
+        activeTaskId
+          ? "flex h-[calc(100vh_-_3.5rem_-_1px)] flex-col overflow-hidden"
+          : "min-h-[calc(100vh-12rem)] px-6 pb-16 pt-[calc(2rem+10vh)]"
+      }`}
+    >
       {/* Guest trial banner */}
       {isGuest && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EA580C]/30 bg-[#EA580C]/10 px-4 py-2.5 text-xs text-neutral-800">
+        <div className={`mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EA580C]/30 bg-[#EA580C]/10 px-4 py-2.5 text-xs text-neutral-800 ${activeTaskId ? "mx-6 mt-4 shrink-0" : ""}`}>
           <span>
             {allUsed
               ? "You've used all your free searches. Create a free account to keep going and place orders."
@@ -569,231 +628,36 @@ function NewProcurementInner() {
         </div>
       )}
 
-      <GlobalRiskOverview affectedSuppliers={activeTaskId ? affectedSuppliers : undefined} />
-
-      <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
-        <div className="mb-5 flex items-start justify-between">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Your team</p>
-            <h1 className="mt-1 text-base font-semibold text-neutral-900">New request</h1>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <SourceTab label="From your PLM" disabled />
-            <SourceTab label="Paste a BOM" active={mode === "bom"} onClick={() => setMode("bom")} />
-            <SourceTab label="Just type it" active={mode === "type"} onClick={() => setMode("type")} />
-            <span className="mx-1 h-5 w-px bg-neutral-200" aria-hidden />
-            <Link
-              href="/tariff"
-              className="flex items-center gap-1 text-[11px] font-medium text-neutral-500 transition hover:text-[#EA580C]"
-            >
-              <Calculator size={12} />
-              Tariff Estimator
-            </Link>
-          </div>
-        </div>
-
-        {/* Request options */}
-        <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2.5 rounded-lg bg-neutral-50 px-3.5 py-2.5">
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-neutral-700">
-            <input
-              type="checkbox"
-              checked={useRiskAnalysis}
-              onChange={(e) => setUseRiskAnalysis(e.target.checked)}
-              className="h-4 w-4 cursor-pointer rounded border-neutral-300 accent-[#EA580C] focus:ring-[#EA580C]"
-            />
-            Use supply chain risk analysis (beta)
-          </label>
-
-          {useRiskAnalysis && (
-            <>
-              {isLoadingBuyer && <span className="text-[11px] text-neutral-400">Loading your profile…</span>}
-
-              {/* Destination = the country on the buyer's own account. */}
-              {buyerCountry && (
-                <span className="text-xs text-neutral-600">
-                  Delivering to <span className="font-medium text-neutral-900">{buyerCountry}</span>{" "}
-                  <span className="text-neutral-400">(from your profile)</span>
-                </span>
-              )}
-
-              {/* Only for buyers who registered before country was collected. */}
-              {needsCountry && (
-                <SelectField
-                  label="Your country"
-                  value=""
-                  onChange={(v) => {
-                    if (v) saveCountry.mutate(v);
-                  }}
-                >
-                  <option value="">Select country</option>
-                  {COUNTRIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </SelectField>
-              )}
-
-              <span className="w-full text-[11px] text-neutral-400">
-                Based on public news and manually assessed ratings while live data feeds are being connected. May be
-                incomplete. Shipments within the same country are not analysed.
-              </span>
-
-              {needsCountry && (
-                <span className="w-full text-[11px] text-amber-700">
-                  {saveCountry.isPending
-                    ? "Saving your country…"
-                    : "Add your country to use route risk analysis. It is saved to your profile and used as the delivery destination."}
-                </span>
-              )}
-              {saveCountry.isError && (
-                <span className="w-full text-[11px] text-red-600">{(saveCountry.error as Error).message}</span>
-              )}
-            </>
-          )}
-
-          <span className="hidden h-5 w-px bg-neutral-200 sm:block" aria-hidden />
-
-          <SelectField label="Prioritise" value={priority} onChange={(v) => setPriority(v as Priority)}>
-            <option value="balanced">Balanced</option>
-            <option value="cheapest">Cheapest</option>
-            <option value="fastest">Fastest</option>
-          </SelectField>
-
-          <SelectField
-  label="Search"
-  value={scope}
-  onChange={(v) => {
-    const next = v as SearchScope;
-    setScope(next);
-    // Swap the prompt only if it is empty or still an example.
-    if (isExampleText(text)) setText(buildExamplePrompt(next));
-  }}
->
-  <option value="registered">Registered suppliers{usedScopes.includes("registered") ? " · used" : ""}</option>
-  <option value="both">Registered + web{usedScopes.includes("both") ? " · used" : ""}</option>
-  <option value="web">Web only{usedScopes.includes("web") ? " · used" : ""}</option>
-</SelectField>
-
-          {/* Where the SUPPLIER is based. Nothing selected = worldwide. Works for every Search option. */}
-          <CountryMultiSelect value={countries} onChange={setCountries} />
-
-          {(scope !== "registered" || countries.length > 0) && (
-            <span className="rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
-              {scope !== "registered" &&
-                "Web results are unverified and slower to load. Confirm prices with the supplier. "}
-              {countries.length > 0 && "Suppliers whose country can't be confirmed are hidden."}
-            </span>
-          )}
-
-          {scopeUsed && !allUsed && !create.isPending && !isProcessing && (
-            <span className="rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
-              You've used this search type. Pick another one, or sign up for unlimited searches.
-            </span>
-          )}
-        </div>
-
-        {mode === "type" && (
-          <button
-            onClick={() => setText(buildExamplePrompt(scope))}
-            className="block w-full rounded-md bg-[#EA580C]/10 p-3.5 text-left transition hover:bg-[#EA580C]/20"
-          >
-            <p className="text-xs leading-relaxed text-neutral-800">
-              Here is the part, the quantity, and the date it has to land.
-            </p>
-            <span className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2 py-1 text-[10px] text-neutral-500">
-              <Paperclip size={12} />
-              example prompt click to use
-            </span>
-          </button>
-        )}
-
-        {mode === "bom" && (
-          <div className="rounded-xl border border-dashed border-neutral-300 p-4">
-            {attachedFile ? (
-              <div className="flex items-center justify-between rounded-lg bg-neutral-50 px-3 py-2">
-                <span className="flex items-center gap-2 text-sm text-neutral-700">
-                  <Paperclip size={14} />
-                  {attachedFile.name}
-                  {attachedFile.items ? (
-                    <span className="text-xs text-neutral-400">
-                      · {attachedFile.items} {attachedFile.items === 1 ? "item" : "items"}
-                    </span>
-                  ) : null}
-                </span>
-                <button
-                  onClick={() => setAttachedFile(null)}
-                  className="text-neutral-400 hover:text-neutral-600"
-                  aria-label="Remove file"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="flex w-full flex-col items-center gap-1 py-3 text-sm text-neutral-500 hover:text-neutral-700"
-              >
-                <Paperclip size={18} />
-                Attach a BOM file (.xlsx, .csv or .txt)
-              </button>
-            )}
-            {fileError && <p className="mt-2 text-xs text-red-600">{fileError}</p>}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".xlsx,.csv,.txt"
-              onChange={handleFileSelected}
-              className="hidden"
-            />
-          </div>
-        )}
-
-        {create.isError && <p className="mt-3 text-sm text-red-600">{(create.error as Error).message}</p>}
-        {text.includes("[Date]") && (
-          <p className="mt-3 text-xs text-amber-700">Replace [Date] with the date you need the items by.</p>
-        )}
-
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5">
-          <input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) handleSubmit();
-            }}
-            disabled={allUsed}
-            aria-label="Procurement request"
-            placeholder={
-              allUsed
-                ? "Sign up to run another search"
-                : mode === "bom"
-                  ? "Add any instructions for this BOM…"
-                  : "Ask the agent to dispatch to custom sources or add instructions…"
-            }
-            className="flex-1 bg-transparent text-xs text-neutral-800 outline-none placeholder:text-neutral-400"
-          />
-          <button
-            onClick={handleSubmit}
-            disabled={create.isPending || !canSubmit}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EA580C] text-white transition hover:bg-[#EA580C]/90 disabled:opacity-40"
-            aria-label="Send"
-          >
-            <ArrowUp size={16} />
-          </button>
-        </div>
-      </div>
+      {/* Empty state: the request box sits in the middle, under the heading */}
+      {!activeTaskId && composer}
+      {/* The file picker the "+" menu opens */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.csv,.txt"
+        onChange={handleFileSelected}
+        className="hidden"
+      />
 
       {/* Results panel — appears once a request has been sent, updates in place */}
       {activeTaskId && (
-        <div className="mt-6 space-y-5 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
-          {/* The prompt the buyer sent. Stays until they click New request or send a new prompt. */}
+        <div className="flex-1 overflow-y-auto px-6 pb-6 pt-8">
+        <div className="mx-auto w-full max-w-6xl space-y-6">
+          {/* Fade-in used by the plan and per-item sections when they first appear */}
+          <style>{`
+            @keyframes fade-up {
+              from { opacity: 0; transform: translateY(6px); }
+              to { opacity: 1; transform: none; }
+            }
+            .fade-up { animation: fade-up 0.35s ease-out both; }
+          `}</style>
+
+          {/* The prompt the buyer sent, shown like a chat message. Stays until they click New request or send a new prompt. */}
           {submitted && (
-            <div className="flex items-start justify-between gap-4 rounded-lg bg-neutral-50 px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Your request</p>
+            <div className="space-y-2">
+              <div className="ml-auto w-fit max-w-[85%] rounded-2xl bg-neutral-50 px-4 py-3">
                 {submitted.text && (
-                  <p className="mt-1 break-words text-sm text-neutral-900">{submitted.text}</p>
+                  <p className="break-words text-sm text-neutral-900">{submitted.text}</p>
                 )}
                 <p className="mt-1 text-[11px] text-neutral-500">
                   Prioritise: {submitted.priority} · Search: {submitted.scope}
@@ -802,10 +666,10 @@ function NewProcurementInner() {
                   {submitted.fileName && ` · ${submitted.fileName}`}
                 </p>
               </div>
-              <div className="flex shrink-0 items-center gap-3">
+              <div className="flex items-center justify-end gap-3">
                 <button
                   onClick={handleEdit}
-                  className="text-[11px] font-medium text-neutral-600 hover:text-neutral-900"
+                  className="text-[11px] font-medium text-neutral-500 hover:text-neutral-900"
                 >
                   Edit
                 </button>
@@ -819,54 +683,62 @@ function NewProcurementInner() {
             </div>
           )}
 
-          <div className="flex items-start justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-neutral-900">
-                {isLoadingResult && !task ? "Loading…" : task?.itemsSummary ?? ""}
-              </h2>
-              {state && (
-                <div className="mt-1 flex items-center gap-2">
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[state.status] ?? "bg-neutral-100 text-neutral-600"}`}
-                  >
-                    {statusLabel(state.status)}
-                  </span>
-                  {state.request?.requiredBy && (
-                    <span className="text-xs text-neutral-500">
-                      needed by {formatDate(state.request.requiredBy)}
+          {/* Thinking line: shimmers while the agent works, then folds into "Thought for Ns".
+              The key resets its timer for each new task. */}
+          {!isResultError && (
+            <AgentActivity key={activeTaskId} status={state?.status} state={state} />
+          )}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-semibold text-neutral-900">
+                  {isLoadingResult && !task ? "Loading…" : task?.itemsSummary ?? ""}
+                </h2>
+                {state && (
+                  <div className="mt-1 flex items-center gap-2">
+                    <span
+                      className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[state.status] ?? "bg-neutral-100 text-neutral-600"}`}
+                    >
+                      {statusLabel(state.status)}
                     </span>
-                  )}
-                </div>
-              )}
-            </div>
+                    {state.request?.requiredBy && (
+                      <span className="text-xs text-neutral-500">
+                        needed by {formatDate(state.request.requiredBy)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
 
-            <div className="flex shrink-0 flex-col items-end gap-1.5">
-              <a
-                href={`/procurement/${activeTaskId}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1 text-[11px] font-medium text-neutral-500 hover:text-neutral-800"
-              >
-                Open in new tab
-                <ExternalLink size={12} />
-              </a>
-
-              {/* Display currency: changes how amounts are shown, not how suppliers are ranked */}
-              <SelectField label="Show Estimated Total in" value={displayCurrency} onChange={setDisplayCurrency}>
-                {DISPLAY_CURRENCIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </SelectField>
-              {displayCurrency !== BUYER_CURRENCY && (
-                <p className="max-w-[260px] text-right text-[10px] text-neutral-400">
-                  {fx
-                    ? `Approximate, converted at rates from ${ratesAsOf}. Suppliers invoice in their own currency.`
-                    : "Exchange rates unavailable right now, showing original currencies."}
-                </p>
-              )}
+              <div className="flex shrink-0 items-center gap-4">
+                {/* Display currency: changes how amounts are shown, not how suppliers are ranked */}
+                <SelectField label="Show totals in" value={displayCurrency} onChange={setDisplayCurrency}>
+                  {DISPLAY_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </SelectField>
+                <a
+                  href={`/procurement/${activeTaskId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open in new tab"
+                  aria-label="Open in new tab"
+                  className="text-neutral-500 hover:text-neutral-800"
+                >
+                  <ExternalLink size={14} />
+                </a>
+              </div>
             </div>
+            {displayCurrency !== BUYER_CURRENCY && (
+              <p className="text-[10px] text-neutral-400">
+                {fx
+                  ? `Approximate, converted at rates from ${ratesAsOf}. Suppliers invoice in their own currency.`
+                  : "Exchange rates unavailable right now, showing original currencies."}
+              </p>
+            )}
           </div>
 
           {isResultError && (
@@ -890,11 +762,9 @@ function NewProcurementInner() {
             </CollapsibleNews>
           )}
 
-          {!isResultError && <AgentActivity status={state?.status} state={state} />}
-
           {/* Consolidated view — the recommended plan, plus other viable combinations */}
           {state?.recommendedPlan && (
-            <div className="space-y-3">
+            <div className="fade-up space-y-3">
               <h3 className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
                 Recommended plan
               </h3>
@@ -1018,7 +888,7 @@ function NewProcurementInner() {
 
           {/* Per-item view — each line item's top matching suppliers */}
           {state?.lineItemQuotes && state.lineItemQuotes.length > 0 && (
-            <div className="space-y-4">
+            <div className="fade-up space-y-4">
               <h3 className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
                 Per-item options
               </h3>
@@ -1294,12 +1164,12 @@ function NewProcurementInner() {
                                             </Link>
                                           ) : isWeb ? (
                                             <a
-  href={webRfqHref(liq.lineItem, q)}
-  {...externalLinkProps(webRfqHref(liq.lineItem, q))}
-  className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
->
-  Open supplier site
-</a>
+                                              href={webRfqHref(liq.lineItem, q)}
+                                              {...externalLinkProps(webRfqHref(liq.lineItem, q))}
+                                              className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
+                                            >
+                                              Open supplier site
+                                            </a>
                                           ) : planNumber !== null && state.status === "awaiting_approval" ? (
                                             <button
                                               onClick={() =>
@@ -1549,21 +1419,19 @@ function NewProcurementInner() {
             </div>
           )}
         </div>
-      )}
-
-      {/* General risk news: shown whenever the lane-specific news above is not (no request yet,
-          risk analysis off, domestic lane, or no chokepoints found). Collapsible. */}
-      {!showLaneNews && (
-        <div className="mt-6 rounded-xl border border-neutral-200 bg-white px-5 py-3 shadow-sm">
-          <CollapsibleNews title="latest supply chain risk news" storageKey="news-general-open">
-            <RiskNewsFeed title="Latest supply chain risk news" limit={6} collapsible />
-          </CollapsibleNews>
         </div>
       )}
 
-      <footer className="mt-6 flex items-center justify-center gap-1 text-xs text-neutral-400">
-        <span>Sourced against your supply chain catalog</span>
-        <span>·</span>
+      {/* With results showing, the request box sits below the scrolling results, at the same width as them */}
+      {activeTaskId && (
+        <div className="shrink-0 px-6 pb-4 pt-2">
+          <div className="mx-auto w-full max-w-6xl [&>*]:!max-w-none">{composer}</div>
+        </div>
+      )}
+
+      {/* Page links. Global route risk and the general news now live in the header (they open in a new tab). */}
+      {!activeTaskId && (
+      <footer className="mx-auto mt-10 flex w-full max-w-[820px] items-center justify-center gap-1 text-xs text-neutral-400">
         <Link href="/procurement" className="text-neutral-500 hover:text-neutral-700 hover:underline">
           View past requests
         </Link>
@@ -1572,6 +1440,7 @@ function NewProcurementInner() {
           Manage suppliers
         </Link>
       </footer>
+      )}
     </main>
   );
 }
@@ -1688,126 +1557,6 @@ function PlanCard({
         >
           {approving ? "Approving…" : "Approve this plan instead"}
         </button>
-      )}
-    </div>
-  );
-}
-
-function SourceTab({
-  label,
-  active,
-  disabled,
-  onClick,
-}: {
-  label: string;
-  active?: boolean;
-  disabled?: boolean;
-  onClick?: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      title={disabled ? "Not connected yet" : undefined}
-      className={`rounded-md border bg-white px-3 py-1.5 text-[11px] font-medium transition ${
-        active
-          ? "border-[#EA580C] text-[#EA580C]"
-          : disabled
-            ? "cursor-not-allowed border-neutral-200 text-neutral-300"
-            : "border-neutral-200 text-neutral-800 hover:border-neutral-300"
-      }`}
-    >
-      {label}
-    </button>
-  );
-}
-
-/** Multi-select for the supplier's country. Nothing selected = worldwide. */
-function CountryMultiSelect({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  // Start each opening with an empty search box.
-  useEffect(() => {
-    if (!open) setQuery("");
-  }, [open]);
-
-  const toggle = (c: string) => onChange(value.includes(c) ? value.filter((x) => x !== c) : [...value, c]);
-
-  const q = query.trim().toLowerCase();
-  const options = q
-    ? COUNTRIES.filter((c) => c.toLowerCase().includes(q))
-    : [...value, ...COUNTRIES.filter((c) => !value.includes(c))]; // selected ones first
-
-  const label = value.length === 0 ? "Worldwide" : value.length <= 2 ? value.join(", ") : `${value.length} countries`;
-
-  return (
-    <div ref={ref} className="relative flex items-center gap-2 text-xs font-medium text-neutral-600">
-      Supplier from
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        className="relative flex h-8 min-w-[130px] max-w-[220px] cursor-pointer items-center rounded-lg border border-neutral-200 bg-white pl-3 pr-8 text-left text-xs font-medium text-neutral-900 shadow-sm outline-none transition hover:border-neutral-300 focus:border-[#EA580C] focus:ring-2 focus:ring-[#EA580C]/20"
-      >
-        <span className="truncate">{label}</span>
-        <ChevronDown size={14} className="absolute right-2.5 text-neutral-400" aria-hidden />
-      </button>
-
-      {open && (
-        <div className="absolute left-0 top-10 z-20 w-64 rounded-lg border border-neutral-200 bg-white p-2 shadow-lg">
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search countries…"
-            aria-label="Search countries"
-            className="mb-2 h-8 w-full rounded-md border border-neutral-200 px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
-          />
-          <ul className="max-h-56 overflow-y-auto" role="listbox" aria-multiselectable>
-            {options.map((c) => (
-              <li key={c}>
-                <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs text-neutral-800 hover:bg-neutral-50">
-                  <input
-                    type="checkbox"
-                    checked={value.includes(c)}
-                    onChange={() => toggle(c)}
-                    className="h-3.5 w-3.5 cursor-pointer accent-[#EA580C]"
-                  />
-                  {c}
-                </label>
-              </li>
-            ))}
-            {options.length === 0 && <li className="px-2 py-1.5 text-xs text-neutral-400">No match</li>}
-          </ul>
-          <div className="mt-2 flex items-center justify-between border-t border-neutral-100 pt-2 text-[11px]">
-            <span className="text-neutral-400">{value.length === 0 ? "Worldwide" : `${value.length} selected`}</span>
-            <button
-              type="button"
-              onClick={() => onChange([])}
-              disabled={value.length === 0}
-              className="font-medium text-neutral-500 hover:text-neutral-800 disabled:opacity-40"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
       )}
     </div>
   );
