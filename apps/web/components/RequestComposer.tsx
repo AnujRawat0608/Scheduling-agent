@@ -2,31 +2,21 @@
 
 // Put this file at apps/web/components/RequestComposer.tsx
 //
-// The request box for /procurement/new, redesigned to feel like Claude's:
-//  - one calm input in the middle of the page, with a short greeting
-//  - attachments and extra tools live behind a "+" menu
-//  - Prioritise / Search / Supplier from / risk analysis live behind one "Options" popover
-//  - anything changed from the default shows as a small chip, so nothing is hidden by accident
-//
-// It holds no business logic. page.tsx keeps all the state and passes it in.
+// The request box for /procurement/new.
 //
 // Changes in this version:
-//  - Both popovers ("+" menu and Options) open ABOVE the input, so they are never cut off.
-//  - The Options popover has a max height and scrolls inside itself on short screens.
-//  - Picking a Prioritise or Search option closes the popover.
-//    (Countries and the risk checkbox stay open because they are multi-step.)
+//  - The single "Options" popover is gone. Prioritise, Search, Supplier from and Risk analysis
+//    are now four separate buttons in the bar, next to "+". Each opens only its own choices.
+//  - Each button shows its current value (e.g. "Search: Registered suppliers"), so the old
+//    "changed from default" chips are no longer needed and were removed.
+//  - Only one dropdown is open at a time. Opening one closes the others.
+//  - Dropdowns open above or below the input, whichever side has more room, and scroll if short.
+//
+// It holds no business logic. page.tsx keeps all the state and passes it in (props are unchanged).
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import {
-  ArrowUp,
-  Calculator,
-  ChevronDown,
-  Paperclip,
-  Plus,
-  SlidersHorizontal,
-  X,
-} from "lucide-react";
+import { ArrowUp, Calculator, Check, ChevronDown, Paperclip, Plus, X } from "lucide-react";
 import { COUNTRIES } from "../lib/countries";
 
 type Priority = "balanced" | "cheapest" | "fastest";
@@ -76,10 +66,12 @@ type Props = {
   onPickExample: (e: ComposerExample) => void;
 };
 
-const PRIORITIES: { value: Priority; label: string }[] = [
-  { value: "balanced", label: "Balanced" },
-  { value: "cheapest", label: "Cheapest" },
-  { value: "fastest", label: "Fastest" },
+type PanelName = "menu" | "priority" | "scope" | "countries" | "risk";
+
+const PRIORITIES: { value: Priority; label: string; hint: string }[] = [
+  { value: "balanced", label: "Balanced", hint: "Weighs price and lead time" },
+  { value: "cheapest", label: "Cheapest", hint: "Lowest total cost first" },
+  { value: "fastest", label: "Fastest", hint: "Shortest lead time first" },
 ];
 
 const SCOPES: { value: SearchScope; label: string; hint: string }[] = [
@@ -91,44 +83,111 @@ const SCOPES: { value: SearchScope; label: string; hint: string }[] = [
 const focusRing =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EA580C]";
 
-function Segment({
-  active,
-  onClick,
+/** One button in the bar plus the dropdown it opens. */
+function ChipMenu({
+  label,
+  value,
+  highlighted = false,
+  open,
+  onToggle,
+  placeUp,
+  maxH,
+  align = "left",
+  widthClass = "w-72",
   children,
 }: {
-  active: boolean;
-  onClick: () => void;
+  label: string;
+  value: string;
+  /** orange text when the setting is changed from its default */
+  highlighted?: boolean;
+  open: boolean;
+  onToggle: () => void;
+  placeUp: boolean;
+  maxH: number;
+  align?: "left" | "right";
+  widthClass?: string;
   children: React.ReactNode;
+}) {
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${focusRing} ${
+          open
+            ? "border-neutral-300 text-neutral-900"
+            : "border-neutral-200 text-neutral-600 hover:border-neutral-300 hover:text-neutral-900"
+        }`}
+      >
+        <span className="text-neutral-400">{label}:</span>
+        <span className={highlighted ? "text-[#EA580C]" : ""}>{value}</span>
+        <ChevronDown
+          size={13}
+          className={`shrink-0 text-neutral-400 transition-transform ${open ? "rotate-180" : ""}`}
+          aria-hidden
+        />
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label={label}
+          style={{ maxHeight: maxH }}
+          className={`absolute z-30 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-neutral-200 bg-white p-1.5 shadow-lg ${widthClass} ${
+            align === "right" ? "right-0" : "left-0"
+          } ${placeUp ? "bottom-full mb-2" : "top-full mt-2"}`}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A single choice row inside a dropdown. */
+function ChoiceRow({
+  selected,
+  onClick,
+  label,
+  hint,
+  badge,
+}: {
+  selected: boolean;
+  onClick: () => void;
+  label: string;
+  hint?: string;
+  badge?: string;
 }) {
   return (
     <button
       type="button"
+      role="option"
+      aria-selected={selected}
       onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${focusRing} ${
-        active
-          ? "border-[#EA580C] bg-[#EA580C]/10 text-[#EA580C]"
-          : "border-neutral-200 text-neutral-700 hover:border-neutral-300"
-      }`}
+      className="flex w-full items-start justify-between gap-3 rounded-lg px-3 py-2 text-left hover:bg-neutral-50"
     >
-      {children}
+      <span>
+        <span className="block text-xs font-medium text-neutral-900">
+          {label}
+          {badge && <span className="ml-1.5 font-normal text-neutral-400">· {badge}</span>}
+        </span>
+        {hint && <span className="block text-[11px] text-neutral-500">{hint}</span>}
+      </span>
+      {selected && <Check size={14} className="mt-0.5 shrink-0 text-[#EA580C]" aria-hidden />}
     </button>
   );
 }
 
-function OptionLabel({ children }: { children: React.ReactNode }) {
-  return <p className="mb-2 text-[11px] font-medium text-neutral-500">{children}</p>;
-}
-
-/** Supplier country filter, shown inline inside the Options popover. Nothing selected = worldwide. */
-function CountryPicker({
+/** Supplier country filter. Nothing selected = worldwide. Stays open so several countries can be ticked. */
+function CountryPanel({
   value,
   onChange,
 }: {
   value: string[];
   onChange: (v: string[]) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
   const toggle = (c: string) =>
@@ -139,89 +198,65 @@ function CountryPicker({
     ? COUNTRIES.filter((c) => c.toLowerCase().includes(q))
     : [...value, ...COUNTRIES.filter((c) => !value.includes(c))]; // selected ones first
 
-  const label =
-    value.length === 0 ? "Worldwide" : value.length <= 2 ? value.join(", ") : `${value.length} countries`;
-
   return (
-    <div>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className={`flex h-9 w-full items-center justify-between rounded-lg border border-neutral-200 px-3 text-left text-xs font-medium text-neutral-900 transition hover:border-neutral-300 ${focusRing}`}
-      >
-        <span className="truncate">{label}</span>
-        <ChevronDown
-          size={14}
-          className={`shrink-0 text-neutral-400 transition-transform ${open ? "rotate-180" : ""}`}
-          aria-hidden
-        />
-      </button>
-
-      {open && (
-        <div className="mt-2 rounded-lg border border-neutral-200 p-2">
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search countries…"
-            aria-label="Search countries"
-            className="mb-2 h-8 w-full rounded-md border border-neutral-200 bg-transparent px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
-          />
-          <ul className="max-h-40 overflow-y-auto">
-            {options.map((c) => (
-              <li key={c}>
-                <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs text-neutral-800 hover:bg-neutral-50">
-                  <input
-                    type="checkbox"
-                    checked={value.includes(c)}
-                    onChange={() => toggle(c)}
-                    className="h-3.5 w-3.5 cursor-pointer accent-[#EA580C]"
-                  />
-                  {c}
-                </label>
-              </li>
-            ))}
-            {options.length === 0 && <li className="px-2 py-1.5 text-xs text-neutral-400">No match</li>}
-          </ul>
-          <div className="mt-2 flex items-center justify-between border-t border-neutral-100 pt-2 text-[11px]">
-            <span className="text-neutral-400">
-              {value.length === 0 ? "Worldwide" : `${value.length} selected`}
-            </span>
-            <button
-              type="button"
-              onClick={() => onChange([])}
-              disabled={value.length === 0}
-              className="font-medium text-neutral-500 hover:text-neutral-800 disabled:opacity-40"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-      )}
+    <div className="p-1.5">
+      <input
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search countries…"
+        aria-label="Search countries"
+        autoFocus
+        className="mb-2 h-8 w-full rounded-md border border-neutral-200 bg-transparent px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
+      />
+      <ul className="max-h-48 overflow-y-auto">
+        {options.map((c) => (
+          <li key={c}>
+            <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs text-neutral-800 hover:bg-neutral-50">
+              <input
+                type="checkbox"
+                checked={value.includes(c)}
+                onChange={() => toggle(c)}
+                className="h-3.5 w-3.5 cursor-pointer accent-[#EA580C]"
+              />
+              {c}
+            </label>
+          </li>
+        ))}
+        {options.length === 0 && <li className="px-2 py-1.5 text-xs text-neutral-400">No match</li>}
+      </ul>
+      <div className="mt-2 flex items-center justify-between border-t border-neutral-100 pt-2 text-[11px]">
+        <span className="text-neutral-400">
+          {value.length === 0 ? "Worldwide" : `${value.length} selected`}
+        </span>
+        <button
+          type="button"
+          onClick={() => onChange([])}
+          disabled={value.length === 0}
+          className="font-medium text-neutral-500 hover:text-neutral-800 disabled:opacity-40"
+        >
+          Clear
+        </button>
+      </div>
     </div>
   );
 }
 
 export function RequestComposer(p: Props) {
-  const [menuOpen, setMenuOpen] = useState(false); // the "+" menu
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  // Which dropdown is open (null = none). Only one at a time.
+  const [openPanel, setOpenPanel] = useState<PanelName | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  // Where the popovers open (above or below the input) and how tall they may be.
+  // Where the dropdowns open (above or below the input) and how tall they may be.
   const [place, setPlace] = useState<{ up: boolean; maxH: number }>({ up: true, maxH: 420 });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Close either popover on outside click or Esc.
+  // Close on outside click or Esc.
   useEffect(() => {
-    if (!menuOpen && !optionsOpen) return;
-    const closeAll = () => {
-      setMenuOpen(false);
-      setOptionsOpen(false);
-    };
+    if (!openPanel) return;
     const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) closeAll();
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpenPanel(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeAll();
+      if (e.key === "Escape") setOpenPanel(null);
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -229,9 +264,9 @@ export function RequestComposer(p: Props) {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [menuOpen, optionsOpen]);
+  }, [openPanel]);
 
-  // Pick whichever side of the input has more room, and cap the popover to that room.
+  // Pick whichever side of the input has more room, and cap the dropdown to that room.
   const measure = () => {
     const el = wrapRef.current;
     if (!el) return;
@@ -243,6 +278,11 @@ export function RequestComposer(p: Props) {
     setPlace({ up, maxH: Math.max(220, Math.floor(up ? above : below)) });
   };
 
+  const toggle = (name: PanelName) => {
+    measure();
+    setOpenPanel((cur) => (cur === name ? null : name));
+  };
+
   // The input grows with the text, up to about 240px.
   useEffect(() => {
     const el = textareaRef.current;
@@ -251,14 +291,15 @@ export function RequestComposer(p: Props) {
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   }, [p.text]);
 
-  // Small chips for anything changed from the defaults, so a hidden setting is never a surprise.
-  const chips: string[] = [];
-  if (p.priority !== "balanced") chips.push(p.priority === "cheapest" ? "Cheapest" : "Fastest");
-  if (p.scope !== "registered") chips.push(p.scope === "both" ? "Registered + web" : "Web only");
-  if (p.countries.length > 0) {
-    chips.push(p.countries.length <= 2 ? p.countries.join(", ") : `${p.countries.length} countries`);
-  }
-  if (p.useRiskAnalysis) chips.push("Risk analysis");
+  // Text shown on each button.
+  const priorityLabel = PRIORITIES.find((o) => o.value === p.priority)?.label ?? "Balanced";
+  const scopeLabel = SCOPES.find((o) => o.value === p.scope)?.label ?? "Registered suppliers";
+  const countriesLabel =
+    p.countries.length === 0
+      ? "Worldwide"
+      : p.countries.length <= 2
+        ? p.countries.join(", ")
+        : `${p.countries.length} countries`;
 
   // One-line notices under the box.
   const notes: { text: string; tone: "info" | "warn" | "error" }[] = [];
@@ -349,18 +390,14 @@ export function RequestComposer(p: Props) {
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => {
-                    measure();
-                    setMenuOpen((o) => !o);
-                    setOptionsOpen(false);
-                  }}
+                  onClick={() => toggle("menu")}
                   aria-label="Add a file or open a tool"
-                  aria-expanded={menuOpen}
+                  aria-expanded={openPanel === "menu"}
                   className={`flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 text-neutral-600 transition hover:border-neutral-300 hover:text-neutral-900 ${focusRing}`}
                 >
                   <Plus size={16} />
                 </button>
-                {menuOpen && (
+                {openPanel === "menu" && (
                   <div
                     className={`absolute left-0 z-30 w-64 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-1 shadow-lg ${
                       place.up ? "bottom-full mb-2" : "top-full mt-2"
@@ -370,7 +407,7 @@ export function RequestComposer(p: Props) {
                     <button
                       type="button"
                       onClick={() => {
-                        setMenuOpen(false);
+                        setOpenPanel(null);
                         p.onAttachClick();
                       }}
                       className="flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left hover:bg-neutral-50"
@@ -405,39 +442,140 @@ export function RequestComposer(p: Props) {
                 )}
               </div>
 
-              {/* Options button */}
-              <button
-                type="button"
-                onClick={() => {
-                  measure();
-                  setOptionsOpen((o) => !o);
-                  setMenuOpen(false);
-                }}
-                aria-expanded={optionsOpen}
-                className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${focusRing} ${
-                  optionsOpen
-                    ? "border-neutral-300 text-neutral-900"
-                    : "border-neutral-200 text-neutral-600 hover:border-neutral-300 hover:text-neutral-900"
-                }`}
+              {/* Prioritise */}
+              <ChipMenu
+                label="Prioritise"
+                value={priorityLabel}
+                highlighted={p.priority !== "balanced"}
+                open={openPanel === "priority"}
+                onToggle={() => toggle("priority")}
+                placeUp={place.up}
+                maxH={place.maxH}
               >
-                <SlidersHorizontal size={13} />
-                Options
-              </button>
+                <div role="listbox" aria-label="Prioritise">
+                  {PRIORITIES.map((o) => (
+                    <ChoiceRow
+                      key={o.value}
+                      selected={p.priority === o.value}
+                      label={o.label}
+                      hint={o.hint}
+                      onClick={() => {
+                        p.onPriorityChange(o.value);
+                        setOpenPanel(null);
+                      }}
+                    />
+                  ))}
+                </div>
+              </ChipMenu>
 
-              {chips.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => {
-                    measure();
-                    setOptionsOpen(true);
-                    setMenuOpen(false);
-                  }}
-                  className={`h-8 rounded-full bg-[#EA580C]/10 px-3 text-xs font-medium text-[#EA580C] transition hover:bg-[#EA580C]/20 ${focusRing}`}
-                >
-                  {c}
-                </button>
-              ))}
+              {/* Search: registered / registered + web / web only */}
+              <ChipMenu
+                label="Search"
+                value={scopeLabel}
+                highlighted={p.scope !== "registered"}
+                open={openPanel === "scope"}
+                onToggle={() => toggle("scope")}
+                placeUp={place.up}
+                maxH={place.maxH}
+              >
+                <div role="listbox" aria-label="Search">
+                  {SCOPES.map((o) => (
+                    <ChoiceRow
+                      key={o.value}
+                      selected={p.scope === o.value}
+                      label={o.label}
+                      hint={o.hint}
+                      badge={p.usedScopes.includes(o.value) ? "used" : undefined}
+                      onClick={() => {
+                        p.onScopeChange(o.value);
+                        setOpenPanel(null);
+                      }}
+                    />
+                  ))}
+                </div>
+              </ChipMenu>
+
+              {/* Supplier from: multi-select, stays open while ticking countries */}
+              <ChipMenu
+                label="Supplier from"
+                value={countriesLabel}
+                highlighted={p.countries.length > 0}
+                open={openPanel === "countries"}
+                onToggle={() => toggle("countries")}
+                placeUp={place.up}
+                maxH={place.maxH}
+                align="right"
+              >
+                <CountryPanel value={p.countries} onChange={p.onCountriesChange} />
+              </ChipMenu>
+
+              {/* Risk analysis: on/off, plus the delivery-country details */}
+              <ChipMenu
+                label="Risk analysis"
+                value={p.useRiskAnalysis ? "On" : "Off"}
+                highlighted={p.useRiskAnalysis}
+                open={openPanel === "risk"}
+                onToggle={() => toggle("risk")}
+                placeUp={place.up}
+                maxH={place.maxH}
+                align="right"
+                widthClass="w-80"
+              >
+                <div className="p-2.5">
+                  <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-neutral-800">
+                    <input
+                      type="checkbox"
+                      checked={p.useRiskAnalysis}
+                      onChange={(e) => p.onRiskChange(e.target.checked)}
+                      className="h-4 w-4 cursor-pointer accent-[#EA580C]"
+                    />
+                    Use supply chain risk analysis (beta)
+                  </label>
+
+                  {p.useRiskAnalysis && (
+                    <div className="mt-3 space-y-2 text-[11px] text-neutral-500">
+                      {p.isLoadingBuyer && <p>Loading your profile…</p>}
+
+                      {p.buyerCountry && (
+                        <p>
+                          Delivering to <span className="font-medium text-neutral-900">{p.buyerCountry}</span>{" "}
+                          (from your profile)
+                        </p>
+                      )}
+
+                      {/* Only for buyers who registered before country was collected. */}
+                      {p.needsCountry && (
+                        <div className="space-y-1.5">
+                          <select
+                            value=""
+                            onChange={(e) => e.target.value && p.onSaveCountry(e.target.value)}
+                            aria-label="Your country"
+                            className="h-8 w-full rounded-lg border border-neutral-200 bg-transparent px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
+                          >
+                            <option value="">Select your country</option>
+                            {COUNTRIES.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                          <p className="text-amber-700">
+                            {p.savingCountry
+                              ? "Saving your country…"
+                              : "Add your country to use route risk analysis. It is saved to your profile and used as the delivery destination."}
+                          </p>
+                        </div>
+                      )}
+                      {p.saveCountryError && <p className="text-red-600">{p.saveCountryError}</p>}
+
+                      <p className="text-neutral-400">
+                        Based on public news and manually assessed ratings while live data feeds are being
+                        connected. May be incomplete. Shipments within the same country are not analysed.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </ChipMenu>
             </div>
 
             <button
@@ -451,120 +589,6 @@ export function RequestComposer(p: Props) {
             </button>
           </div>
         </div>
-
-        {/* Options popover: wide and compact, opens on the side with more room, scrolls if still too tall */}
-        {optionsOpen && (
-          <div
-            role="dialog"
-            aria-label="Request options"
-            style={{ maxHeight: place.maxH }}
-            className={`absolute left-0 z-30 w-[min(560px,100%)] space-y-4 overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-4 shadow-lg ${
-              place.up ? "bottom-full mb-2" : "top-full mt-2"
-            }`}
-          >
-            <div>
-              <OptionLabel>Prioritise</OptionLabel>
-              <div className="flex flex-wrap gap-2">
-                {PRIORITIES.map((o) => (
-                  <Segment
-                    key={o.value}
-                    active={p.priority === o.value}
-                    onClick={() => {
-                      p.onPriorityChange(o.value);
-                      setOptionsOpen(false);
-                    }}
-                  >
-                    {o.label}
-                  </Segment>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <OptionLabel>Search</OptionLabel>
-              <div className="flex flex-wrap gap-2">
-                {SCOPES.map((o) => (
-                  <Segment
-                    key={o.value}
-                    active={p.scope === o.value}
-                    onClick={() => {
-                      p.onScopeChange(o.value);
-                      setOptionsOpen(false);
-                    }}
-                  >
-                    {o.label}
-                    {p.usedScopes.includes(o.value) && (
-                      <span className="ml-1.5 font-normal text-neutral-400">· used</span>
-                    )}
-                  </Segment>
-                ))}
-              </div>
-              <p className="mt-2 text-[11px] text-neutral-500">
-                {SCOPES.find((o) => o.value === p.scope)?.hint}
-              </p>
-            </div>
-
-            <div>
-              <OptionLabel>Supplier from</OptionLabel>
-              <CountryPicker value={p.countries} onChange={p.onCountriesChange} />
-            </div>
-
-            <div className="border-t border-neutral-100 pt-3">
-              <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-neutral-800">
-                <input
-                  type="checkbox"
-                  checked={p.useRiskAnalysis}
-                  onChange={(e) => p.onRiskChange(e.target.checked)}
-                  className="h-4 w-4 cursor-pointer accent-[#EA580C]"
-                />
-                Use supply chain risk analysis (beta)
-              </label>
-
-              {p.useRiskAnalysis && (
-                <div className="mt-3 space-y-2 text-[11px] text-neutral-500">
-                  {p.isLoadingBuyer && <p>Loading your profile…</p>}
-
-                  {p.buyerCountry && (
-                    <p>
-                      Delivering to <span className="font-medium text-neutral-900">{p.buyerCountry}</span>{" "}
-                      (from your profile)
-                    </p>
-                  )}
-
-                  {/* Only for buyers who registered before country was collected. */}
-                  {p.needsCountry && (
-                    <div className="space-y-1.5">
-                      <select
-                        value=""
-                        onChange={(e) => e.target.value && p.onSaveCountry(e.target.value)}
-                        aria-label="Your country"
-                        className="h-8 w-full rounded-lg border border-neutral-200 bg-transparent px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
-                      >
-                        <option value="">Select your country</option>
-                        {COUNTRIES.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-amber-700">
-                        {p.savingCountry
-                          ? "Saving your country…"
-                          : "Add your country to use route risk analysis. It is saved to your profile and used as the delivery destination."}
-                      </p>
-                    </div>
-                  )}
-                  {p.saveCountryError && <p className="text-red-600">{p.saveCountryError}</p>}
-
-                  <p className="text-neutral-400">
-                    Based on public news and manually assessed ratings while live data feeds are being
-                    connected. May be incomplete. Shipments within the same country are not analysed.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
       </div>
 
       {notes.length > 0 && (

@@ -78,6 +78,16 @@ function AppHeader() {
   );
 }
 
+// NEW: on the home page ("/") skip the app sidebar and render the page directly.
+// Every other route still gets the normal AppShell (sidebar + <main>).
+function ShellSwitch({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+
+  if (pathname === "/") return <>{children}</>;
+
+  return <AppShell>{children}</AppShell>;
+}
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
@@ -88,8 +98,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Providers>
           <SidebarProvider>
             <AppHeader />
-            {/* AppShell renders the sidebar and the <main> that holds the page */}
-            <AppShell>{children}</AppShell>
+            {/* CHANGED: was <AppShell>{children}</AppShell> */}
+            <ShellSwitch>{children}</ShellSwitch>
           </SidebarProvider>
         </Providers>
         <Analytics />
