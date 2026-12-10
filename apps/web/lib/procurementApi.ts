@@ -100,6 +100,26 @@ export type SupplierLead = {
   fetchedAt: string;
 };
 
+export interface WebReplyOption {
+  id: number;
+  kind: "quote" | "lead";
+  tier: "exact" | "close";
+  supplier: string;
+  title: string;
+  price: number | null;
+  currency: string | null;
+  priceText: string | null;
+  url: string;
+  email?: string;
+  caveats: string[];
+}
+
+export interface WebReply {
+  message: string;
+  options: WebReplyOption[];
+  usedModel: boolean;
+}
+
 
 export interface LineItemQuotes {
   lineItem: LineItem;
@@ -108,6 +128,7 @@ export interface LineItemQuotes {
   topQuotes: QuoteScore[];
   hasMatch: boolean;
   leads?: SupplierLead[];
+  webReply?: WebReply;
 }
 
 export interface FulfillmentLeg {

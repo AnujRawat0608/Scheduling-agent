@@ -92,7 +92,7 @@ export default function ProcurementDetailPage({ params }: { params: { id: string
   // Hooks must run before any early return below.
   const md = useMoneyDisplay(BUYER_CURRENCY);
   const { data: buyer } = useQuery({ queryKey: ["procurer-me"], queryFn: fetchCurrentProcurer });
-const isGuest = !!buyer?.isGuest;
+  const isGuest = !!buyer?.isGuest;
 
   if (error) {
     return (
@@ -251,12 +251,17 @@ const isGuest = !!buyer?.isGuest;
                   {liq.lineItem.item}{" "}
                   <span className="font-normal text-neutral-400">× {liq.lineItem.quantity}</span>
                 </p>
+
+                {liq.webReply && <WebReplyCard reply={liq.webReply} lineItem={liq.lineItem} />}
+
                 {!liq.hasMatch ? (
-                  <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                    {isProcessing
-                      ? "Finding suppliers for your request."
-                      : "No supplier found for this item."}
-                  </p>
+                  !liq.webReply && (
+                    <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      {isProcessing
+                        ? "Finding suppliers for your request."
+                        : "No supplier found for this item."}
+                    </p>
+                  )
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-neutral-200">
                     <table className="w-full text-sm">
@@ -569,6 +574,75 @@ function PlanCard({
           {approving ? "Approving…" : "Approve this plan instead"}
         </button>
       )}
+    </div>
+  );
+}
+
+function WebReplyCard({
+  reply,
+  lineItem,
+}: {
+  reply: {
+    message: string;
+    options: {
+      id: number;
+      tier: "exact" | "close";
+      kind: "quote" | "lead";
+      supplier: string;
+      title: string;
+      priceText: string | null;
+      url: string;
+      email?: string;
+      caveats: string[];
+    }[];
+  };
+  lineItem: { item: string; quantity: number };
+}) {
+  return (
+    <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-700">
+      <p className="leading-relaxed">{reply.message}</p>
+      {reply.options.length > 0 && (
+        <ul className="mt-2 space-y-1.5 border-t border-neutral-200 pt-2 text-xs text-neutral-600">
+          {reply.options.map((o) => (
+            <li key={o.id} className="flex flex-wrap items-baseline gap-x-1.5">
+              <span className="font-semibold text-neutral-800">[{o.id}]</span>
+              <a
+                href={o.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#3d6bff] hover:underline"
+              >
+                {o.title}
+              </a>
+              <span className="text-neutral-400">· {o.supplier}</span>
+              <span className="font-medium text-neutral-800">
+                · {o.priceText ?? "price on request"}
+              </span>
+              {o.tier === "close" && (
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                  close match
+                </span>
+              )}
+              {o.kind === "lead" && (
+                <a
+                  href={webRfqHref(lineItem, {
+                    supplierName: o.supplier,
+                    contactEmail: o.email,
+                    sourceUrl: o.url,
+                  })}
+                  {...(o.email ? {} : { target: "_blank", rel: "noopener noreferrer" })}
+                  className="text-[11px] font-medium text-[#3d6bff] hover:underline"
+                >
+                  {o.email ? "Request quote" : "Open supplier site"}
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[10px] text-neutral-400">
+        Found on the web. Prices are as listed on each store and unverified until the supplier confirms.
+      </p>
     </div>
   );
 }

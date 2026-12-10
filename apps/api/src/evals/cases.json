@@ -1,0 +1,70 @@
+[
+  {
+    "name": "CW request must not return CCW",
+    "item": "Hobbywing X6 Plus Motor CW",
+    "expectTitle": ["X6 Plus Motor CW"],
+    "forbidTitle": ["\\bccw\\b"]
+  },
+  {
+    "name": "CCW request must not return CW",
+    "item": "Hobbywing X6 Plus Motor CCW",
+    "expectTitle": ["X6 Plus Motor CCW"],
+    "forbidTitle": ["\\bcw\\b"]
+  },
+  {
+    "name": "Base X6 must not return Plus or SE",
+    "item": "Hobbywing X6 Motor",
+    "forbidTitle": ["\\bplus\\b", "\\bse\\b"]
+  },
+  {
+    "name": "Exact motor by size and KV",
+    "item": "BLDC drone motor",
+    "specifications": "3325 KV 380",
+    "expect": ["3325-kv-380-bldc-drone-motor"]
+  },
+  {
+    "name": "KV must be equal, not just present",
+    "item": "BLDC drone motor",
+    "specifications": "2408 KV 2300",
+    "expect": ["2408-kv-2300"],
+    "forbid": ["2206-kv-1600", "1806-kv-3000"]
+  },
+  {
+    "name": "Compatible vs original Arduino",
+    "item": "Arduino Uno R3",
+    "expect": ["arduino-uno-r3-ch340g"]
+  },
+  {
+    "name": "ESC by amps and cells",
+    "item": "Electronic Speed Controller",
+    "specifications": "3-6S 45A",
+    "expect": ["3-6s-45a-electronic-speed-controller"],
+    "forbid": ["2-4s-30a", "6-14s-80a"]
+  },
+  {
+    "name": "T-Motor by model",
+    "item": "T-Motor P2207 KV1950",
+    "expect": ["t-motor-p2207-v2-0-kv1950"]
+  },
+  {
+  "name": "Motor request must not return a propeller",
+  "item": "Hobbywing X6 Plus Motor CW",
+  "forbidTitle": ["propeller"]
+},
+  {
+    "name": "Product nobody sells here",
+    "item": "NVIDIA Jetson Orin Nano",
+    "expectNone": true
+  },
+
+  {
+  "name": "Variant price: E115 ESC is 78, not the cheaper E100 price",
+  "item": "SEQURE E115 G2 ESC",
+  "expectPrice": [{ "title": "^SEQURE E100/E115 G2 4-8S", "price": 78 }]
+},
+{
+  "name": "Ambiguous variant is flagged, not guessed",
+  "item": "SEQURE E100/E115 G2 ESC",
+  "expectFlag": [{ "title": "^SEQURE E100/E115 G2 4-8S", "flag": "price_varies" }]
+}
+]

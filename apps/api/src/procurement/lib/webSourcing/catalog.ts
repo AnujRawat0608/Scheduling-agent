@@ -23,6 +23,10 @@ import { missingQualifier } from "./offerChecks.js";
  * Out-of-stock products are kept in the catalogue and shown (flagged "out_of_stock", lower
  * confidence) so the buyer still learns that the supplier sells the product. Set
  * WEB_SHOW_OUT_OF_STOCK=off to leave them out of search results.
+ *
+ * Matching has three outcomes: "exact", "close" (same family, one soft difference such as an
+ * extra "Plus"), and "none" (a different product, never shown). Close matches are shown as
+ * quotes flagged "close_match" with notes saying what differs.
  */
 
 const DEBUG = process.env.WEB_DEBUG === "true";
@@ -43,8 +47,10 @@ export type CatalogSeed = {
   /** Public sales/enquiry email, if the supplier shows one. Makes the "Request quote" button open an email. */
   contactEmail?: string;
   /** For platform "manual": the products to match against. Add `price` only if the supplier publishes one. */
-products?: { title: string; url: string; price?: number }[];
+  products?: { title: string; url: string; price?: number }[];
 };
+
+export type CatalogVariant = { title: string; price: number | null; inStock: boolean };
 
 export type CatalogItem = {
   title: string;
@@ -52,6 +58,8 @@ export type CatalogItem = {
   price: number | null; // null = listed without a price
   currency: string | null;
   inStock: boolean;
+  variants?: CatalogVariant[]; // only set when a product has 2+ variants (Shopify)
+  priceVaries?: boolean; // WooCommerce variable product with a price range
 };
 
 type CacheEntry = { at: number; items: CatalogItem[] };
@@ -59,8 +67,8 @@ const cache = new Map<string, CacheEntry>();
 const loading = new Map<string, Promise<CatalogItem[]>>(); // one load per site at a time
 
 /* ---------- matching (also used by seeds.ts) ---------- */
-
-const norm = (s: string) => s.toLowerCase().replace(/æ/g, "ae");
+const norm = (s: string) =>
+  s.toLowerCase().replace(/æ/g, "ae").replace(/electronic speed controller/g, "esc");
 
 // "HÆMNG1550", "XT-60" and "XT60" all split the same way: letter runs and digit runs.
 // "380KV" and "KV380" both become "380" and "kv".
@@ -71,28 +79,77 @@ const CONTEXT = new Set(["drone", "uav", "uas", "fpv", "quadcopter", "multirotor
 // "motors" -> "motor", "drones" -> "drone". Tokens with digits (2306, 4500kv) are left alone.
 const stem = (t: string) => (/\d/.test(t) || t.length <= 3 || t.endsWith("ss") ? t : t.replace(/s$/, ""));
 
+// Hard rules: a mismatch means a different product. Never shown.
+const HARD_CRITICAL = new Set(["cw", "ccw"]);
+// Soft rules: a mismatch means "same family, different version". Shown as a labeled close match.
+const SOFT_CRITICAL_WORDS = ["plus", "pro", "max", "lite", "mini", "micro", "nano", "se"];
+const SOFT_CRITICAL = new Set(SOFT_CRITICAL_WORDS.map(stem));
+// Variant words: if the TITLE has one the request did not ask for, it is a different version.
+const VARIANT_WORD_LIST = ["plus", "pro", "max", "lite", "mini", "se", "ultra"];
+const VARIANT_WORDS = new Set(VARIANT_WORD_LIST.map(stem));
+// Accessories: rejected unless the request itself contains the word.
+const ACCESSORY = new Set(
+  ["carrier", "case", "enclosure", "cable", "mount", "bracket", "adapter", "holder", "cover", "stand"].map(stem)
+);
+
+// Product types. If the request names one, the main part of the title must be the same type.
+const NOUN: Record<string, string> = {
+  motor: "motor", propeller: "prop", prop: "prop", esc: "esc",
+  battery: "battery", batterie: "battery", charger: "charger", camera: "camera",
+  gps: "gps", servo: "servo", receiver: "receiver", transmitter: "transmitter",
+};
+const nounsOf = (tokens: string[]) => new Set(tokens.map((x) => NOUN[x]).filter(Boolean) as string[]);
+// "Board + USB Cable" or "Motor with Prop" is a bundle, not an accessory: only look at the part before it.
+const mainPart = (title: string) => title.split(/\s\+\s|\s(?:with|w\/|including)\s/i)[0];
+
+// stemmed token -> readable word, for the notes shown to the buyer ("plu" -> "plus")
+const READABLE = new Map([...SOFT_CRITICAL_WORDS, ...VARIANT_WORD_LIST].map((w) => [stem(w), w] as [string, string]));
+const say = (x: string) => READABLE.get(x) ?? x;
+
+export type TitleMatch = { tier: "exact" | "close" | "none"; notes: string[] };
+const NONE: TitleMatch = { tier: "none", notes: [] };
+
 const toks = (s: string) =>
   (norm(s).match(/[a-z]+|\d+/g) ?? [])
     .filter((t) => t.length >= 2 || /\d/.test(t))
     .map(stem);
 
-export function titleMatches(request: string, title: string): boolean {
+export function matchTitle(request: string, title: string): TitleMatch {
   const r = toks(request).filter((x) => !STOP.has(x));
   const t = new Set(toks(title));
+  const rSet = new Set(r);
 
-  // Every model token (digits) must be in the title.
-  if (r.filter((x) => /\d/.test(x)).some((m) => !t.has(m))) return false;
+  // Hard rejects: wrong rotation, accessory, or a model number that isn't in the title.
+  if (r.some((x) => HARD_CRITICAL.has(x) && !t.has(x))) return NONE;
+  for (const w of toks(mainPart(title))) if (ACCESSORY.has(w) && !rSet.has(w)) return NONE;
+    // Hard reject: the buyer asked for one type of product (motor, propeller, ...) and the title is another.
+  const wantNouns = nounsOf(r);
+  if (wantNouns.size > 0) {
+    const haveNouns = nounsOf(toks(mainPart(title)));
+    for (const n of wantNouns) if (!haveNouns.has(n)) return NONE;
+  }
+  if (r.filter((x) => /\d/.test(x)).some((m) => !t.has(m))) return NONE;
 
   // The product words (motor, charger, ...) must be there. "drone", "uav" etc. are optional.
-  const required = r.filter((x) => !/\d/.test(x) && !CONTEXT.has(x));
+  const required = r.filter((x) => !/\d/.test(x) && !CONTEXT.has(x) && !SOFT_CRITICAL.has(x));
   if (required.length > 0) {
     const hits = required.filter((x) => t.has(x)).length;
-    return required.length <= 2 ? hits === required.length : hits >= Math.ceil(required.length * 0.6);
+    const ok = required.length <= 2 ? hits === required.length : hits >= Math.ceil(required.length * 0.6);
+    if (!ok) return NONE;
+  } else if (r.filter((x) => t.has(x)).length < Math.min(2, r.length)) {
+    return NONE; // request was only model numbers or context words
   }
 
-  // Request was only model numbers or context words: old rule.
-  return r.filter((x) => t.has(x)).length >= Math.min(2, r.length);
+  // Soft differences make it a close match instead of an exact one.
+  const notes: string[] = [];
+  for (const x of r) if (SOFT_CRITICAL.has(x) && !t.has(x)) notes.push(`title lacks "${say(x)}"`);
+  for (const w of t) if (VARIANT_WORDS.has(w) && !rSet.has(w)) notes.push(`title adds "${say(w)}"`);
+  const unique = [...new Set(notes)];
+  return { tier: unique.length > 0 ? "close" : "exact", notes: unique };
 }
+
+/** Plain yes/no for other files: exact matches only. */
+export const titleMatches = (request: string, title: string) => matchTitle(request, title).tier === "exact";
 
 /* ---------- loaders ---------- */
 
@@ -148,12 +205,19 @@ async function loadShopify(seed: CatalogSeed): Promise<CatalogItem[]> {
       // Out of stock: still show the price (cheapest variant) so the buyer can compare.
       const prices = inStock ? inStockPrices : variants.map(toPrice).filter(valid);
 
+      const allVariants: CatalogVariant[] = variants.map((v) => ({
+        title: decode(String(v.title ?? "")),
+        price: valid(toPrice(v)) ? toPrice(v) : null,
+        inStock: v.available !== false,
+      }));
+
       items.push({
         title: decode(String(p.title)),
         url: `https://${seed.domain}/products/${p.handle}`,
         price: prices.length > 0 ? Math.min(...prices) : null,
         currency: seed.currency,
         inStock,
+        variants: allVariants.length > 1 ? allVariants : undefined,
       });
     }
     if (batch.length < 250) break;
@@ -174,12 +238,16 @@ async function loadWoo(seed: CatalogSeed): Promise<CatalogItem[]> {
       const minor = Number(p.prices?.currency_minor_unit ?? 2);
       const raw = Number(p.prices?.price);
       const price = Number.isFinite(raw) && raw > 0 ? raw / 10 ** minor : null;
+      const range = p.prices?.price_range;
+      const priceVaries = !!range && String(range.min_amount) !== String(range.max_amount);
+
       items.push({
         title: decode(String(p.name)),
         url: String(p.permalink),
         price,
         currency: (p.prices?.currency_code as string | undefined) ?? seed.currency,
         inStock: p.is_in_stock !== false,
+        priceVaries,
       });
     }
     if (batch.length < 100) break;
@@ -260,16 +328,48 @@ export async function warmCatalogs(seeds: CatalogSeed[]): Promise<void> {
 
 export type CatalogResult = { quotes: SupplierQuote[]; leads: SupplierLead[] };
 
+/** Picks the price and stock of the variant the buyer asked for. `varies` = we could not tell which one. */
+function resolveVariant(item: CatalogItem, request: string) {
+  const vs = item.variants;
+  if (!vs || vs.length < 2) {
+    return { price: item.price, inStock: item.inStock, varies: item.priceVaries === true };
+  }
+  const allPrices = new Set(vs.map((v) => v.price).filter((p): p is number => p != null));
+  if (allPrices.size <= 1) {
+    return { price: [...allPrices][0] ?? null, inStock: vs.some((v) => v.inStock), varies: false };
+  }
+
+  const r = toks(request);
+  const scored = vs.map((v) => {
+    const vt = new Set(toks(v.title));
+    return { v, score: r.filter((x) => vt.has(x)).length };
+  });
+  const best = Math.max(...scored.map((s) => s.score));
+  const top = best > 0 ? scored.filter((s) => s.score === best).map((s) => s.v) : [];
+  const topPrices = [...new Set(top.map((v) => v.price).filter((p): p is number => p != null))];
+
+  if (topPrices.length === 1) {
+    return { price: topPrices[0], inStock: top.some((v) => v.inStock), varies: false };
+  }
+  // Could not single out one variant: show the lowest price but say so.
+  return { price: Math.min(...allPrices), inStock: vs.some((v) => v.inStock), varies: true };
+}
+
 /** Matches the request against a supplier's cached catalogue. No network call unless the catalogue isn't loaded yet. */
 export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Promise<CatalogResult> {
   const items = await getCatalog(seed);
   const request = [lineItem.item, lineItem.specifications].filter(Boolean).join(" ");
-  const matches = items.filter(
-    (i) =>
-      titleMatches(request, i.title) &&
-      !missingQualifier(request, i.title) &&
-      (SHOW_OUT_OF_STOCK || i.inStock)
-  );
+  const matches = items
+    .filter((i) => SHOW_OUT_OF_STOCK || i.inStock)
+    .map((item) => {
+      const m = matchTitle(request, item.title);
+      const q = missingQualifier(request, item.title);
+      const tier: "exact" | "close" | "none" = m.tier === "none" ? "none" : q ? "close" : m.tier;
+      const notes = [...new Set(q ? [...m.notes, `title lacks "${q}"`] : m.notes)];
+      return { item, tier, notes };
+    })
+    .filter((x) => x.tier !== "none");
+
 
   if (DEBUG) console.log(`[catalog] ${seed.domain}: "${request}" -> ${matches.length} of ${items.length} product(s)`);
 
@@ -277,10 +377,13 @@ export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Prom
   const quotes: SupplierQuote[] = [];
   const leads: SupplierLead[] = [];
 
-  for (const m of matches) {
-    if (m.price == null) {
-      // Listed without a price. Only worth showing when it can actually be bought.
-      if (!m.inStock) continue;
+  for (const { item: m, tier, notes } of matches) {
+    const pv = resolveVariant(m, request);
+
+    if (pv.price == null) {
+      // Listed without a price. Only worth showing when it can actually be bought,
+      // and only for exact matches (a close match with no price isn't worth a lead).
+      if (!pv.inStock || tier === "close") continue;
       leads.push({
         supplierName: seed.name,
         supplierCountry: seed.country,
@@ -293,14 +396,17 @@ export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Prom
       continue;
     }
 
-    const flags: QuoteFlag[] = m.inStock ? [] : ["out_of_stock"];
+    const flags: QuoteFlag[] = pv.inStock ? [] : ["out_of_stock"];
+    if (pv.varies) flags.push("price_varies");
+    if (tier === "close") flags.push("close_match");
+
     quotes.push({
       supplierName: seed.name,
       supplierId: null,
       supplierRegion: null,
       supplierCountry: seed.country,
       offerItem: m.title,
-      unitPrice: m.price,
+      unitPrice: pv.price,
       currency: m.currency ?? seed.currency ?? "INR",
       quantityAvailable: 0,
       stockKnown: false,
@@ -318,10 +424,15 @@ export async function searchCatalog(seed: CatalogSeed, lineItem: LineItem): Prom
       sourceUrl: m.url,
       fetchedAt: now,
       contactEmail: seed.contactEmail,
-      flags,
+            flags,
+      matchNotes: tier === "close" ? notes : undefined,
       // The price comes from the store's own data, not from a model reading page text.
-      // Out-of-stock listings rank lower.
-      confidence: m.inStock ? 0.85 : 0.5,
+      // Out-of-stock listings, ambiguous variants and close matches rank lower.
+      // Manual-list prices are a snapshot (and may be ex-GST), so they rank below live prices.
+      confidence:
+        (pv.inStock ? (seed.platform === "manual" ? 0.7 : 0.85) : 0.5) -
+        (pv.varies ? 0.15 : 0) -
+        (tier === "close" ? 0.3 : 0),
     });
   }
   return { quotes, leads };

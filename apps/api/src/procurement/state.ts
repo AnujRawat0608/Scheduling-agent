@@ -15,7 +15,7 @@ export type QuoteSource = "registered" | "web" | "catalog";
 export type SourceMode = "registered" | "both" | "web";
 
 /** Why a web quote is shown with a warning instead of being rejected. */
-export type QuoteFlag = "price_far_from_title" | "title_missing_qualifier" | "different_size" | "out_of_stock";
+export type QuoteFlag = "price_far_from_title" | "title_missing_qualifier" | "different_size" | "out_of_stock" | "price_varies" | "close_match";
 
 export interface SupplierQuote {
   supplierName: string;
@@ -46,6 +46,7 @@ export interface SupplierQuote {
   shippingKnown?: boolean;    // false = shippingCost 0 means "not quoted", NOT free
   leadTimeAssumed?: boolean;  // true = a default lead time was used
   flags?: QuoteFlag[];        // soft warnings (possible different size/variant). Empty/undefined = passed every check
+    matchNotes?: string[];
 }
 
 /** A supplier that lists the product but shows no price ("Get quote" sites). Never scored. */
@@ -80,6 +81,27 @@ export interface QuoteScore extends SupplierQuote {
   meetsDeadline?: boolean;
 }
 
+export interface WebReplyOption {
+  id: number;
+  kind: "quote" | "lead";
+  tier: "exact" | "close";
+  supplier: string;
+  title: string;
+  price: number | null;
+  currency: string | null;
+  priceText: string | null;
+  url: string;
+  email?: string;
+  caveats: string[];
+}
+
+/** Conversational summary of the web results for one line item. */
+export interface WebReply {
+  message: string;
+  options: WebReplyOption[];
+  usedModel: boolean;
+}
+
 export interface LineItemQuotes {
   lineItem: LineItem;
   quotes: SupplierQuote[];
@@ -87,6 +109,7 @@ export interface LineItemQuotes {
   scoredQuotes: QuoteScore[];
   topQuotes: QuoteScore[];
   hasMatch: boolean;
+    webReply?: WebReply;        // NEW: plain-language summary of the web results (web/both modes only)
 }
 
 export interface FulfillmentLeg {

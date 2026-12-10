@@ -1,0 +1,108 @@
+[
+  {
+    "name": "CW request must not return CCW",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://uavgarage.com/shop/hobbywing-xrotor-x6-plus-motor-cw/",
+      "https://uavgarage.com/shop/hobbywing-x6-plus-motor-cw-with-prop-combo/",
+      "https://zbotic.in/product/hobbywing-x6-plus-motor-cw/"
+    ]
+  },
+  {
+    "name": "CCW request must not return CW",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://uavgarage.com/shop/hobbywing-x6-plus-g2-ccw-motor-with-prop/",
+      "https://uavgarage.com/shop/hobbywing-xrotor-x6-plus-motor-ccw/",
+      "https://uavgarage.com/shop/hobbywing-motor-x6-combo-ccw/",
+      "https://zbotic.in/product/hobbywing-x6-plus-motor-ccw/"
+    ]
+  },
+  {
+    "name": "Base X6 must not return Plus or SE",
+    "ok": true,
+    "problems": [],
+    "urls": []
+  },
+  {
+    "name": "Exact motor by size and KV",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://www.flamebacktech.com/product-page/3325-kv-380-bldc-drone-motor"
+    ]
+  },
+  {
+    "name": "KV must be equal, not just present",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://www.flamebacktech.com/product-page/2408-kv-2300-bldc-drone-motor"
+    ]
+  },
+  {
+    "name": "Compatible vs original Arduino",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://zbotic.in/product/arduino-uno-r3-ch340g-atmega328p/"
+    ]
+  },
+  {
+    "name": "ESC by amps and cells",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://uavgarage.com/shop/t-motor-f45a-6s-brushless-motor/",
+      "https://www.flamebacktech.com/product-page/3-6s-45a-electronic-speed-controller"
+    ]
+  },
+  {
+    "name": "T-Motor by model",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://vegadrones.in/product/mad-bsc-2207-5-fpv-drone-motor-1950kv/",
+      "https://vegadrones.in/product/t-motor-velox-v2207-v3-1950kv-motor/",
+      "https://zbotic.in/product/t-motor-p2207-v2-0-kv1950/"
+    ]
+  },
+  {
+    "name": "Motor request must not return a propeller",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://uavgarage.com/shop/hobbywing-xrotor-x6-plus-motor-cw/",
+      "https://uavgarage.com/shop/hobbywing-x6-plus-motor-cw-with-prop-combo/",
+      "https://zbotic.in/product/hobbywing-x6-plus-motor-cw/"
+    ]
+  },
+  {
+    "name": "Product nobody sells here",
+    "ok": true,
+    "problems": [],
+    "urls": []
+  },
+  {
+    "name": "Variant price: E115 ESC is 78, not the cheaper E100 price",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://sequremall.com/products/h743-v2-e100-e115-g2-stack-fc-icm42688p-8s-100a-115a-for-fpv-racing-drone",
+      "https://sequremall.com/products/sequre-h743-e100-e115-g2-stack-fc-mpu6000-8s-100a-115a-4-in-1-esc",
+      "https://sequremall.com/products/sequre-e100-e115-g2-8s-100a-115a-4-in-1-esc-for-high-performance-drone"
+    ]
+  },
+  {
+    "name": "Ambiguous variant is flagged, not guessed",
+    "ok": true,
+    "problems": [],
+    "urls": [
+      "https://sequremall.com/products/h743-v2-e100-e115-g2-stack-fc-icm42688p-8s-100a-115a-for-fpv-racing-drone",
+      "https://sequremall.com/products/sequre-h743-e100-e115-g2-stack-fc-mpu6000-8s-100a-115a-4-in-1-esc",
+      "https://sequremall.com/products/sequre-e100-e115-g2-8s-100a-115a-4-in-1-esc-for-high-performance-drone"
+    ]
+  }
+]

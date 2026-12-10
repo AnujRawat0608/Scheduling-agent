@@ -47,6 +47,7 @@
     "@types/node": "^20.19.43",
     "@types/nodemailer": "^8.0.2",
     "drizzle-kit": "^0.24.0",
+    "playwright": "^1.65.2",
     "tsx": "^4.16.0",
     "typescript": "^5.5.4"
   }

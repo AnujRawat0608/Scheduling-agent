@@ -249,7 +249,7 @@ export async function discoverWebQuotes(lineItem: LineItem, countries: string[] 
     .sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))
     .filter((q) => {
       const host = hostOf(q.sourceUrl!);
-      const key = `${host}|${(q.offerItem ?? "").toLowerCase()}|${q.unitPrice}|${q.currency}`;
+            const key = `${host}|${(q.offerItem ?? "").toLowerCase()}|${q.currency}`;
       if (seenQuotes.has(key)) return false;
       seenQuotes.add(key);
       const n = quotesPerHost.get(host) ?? 0;
