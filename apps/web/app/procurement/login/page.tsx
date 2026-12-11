@@ -15,10 +15,15 @@ import {
   Truck,
 } from "lucide-react";
 import { loginProcurer } from "../../../lib/procurerAuthApi";
+import { PortalFooter } from "../../../components/PortalFooter";
 
-// In dark mode the inputs sit on a faint lift instead of the old navy fill.
+// Paints the page, and the strip behind the dock, the same charcoal as the home page.
+// Only applies while this page is mounted.
+const PAGE_BG_CSS = "html, html.dark, body, html.dark body { background: #0e0e0f !important; }";
+
+// This page is always dark, so the palette is hardcoded (no light/dark pairs).
 const inputClass =
-  "w-full rounded-lg border border-neutral-200 bg-white py-2.5 pl-10 pr-3.5 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C] dark:!border-white/15 dark:!bg-white/[0.04] dark:!text-white";
+  "w-full rounded-lg border border-white/15 bg-white/[0.04] py-2.5 pl-10 pr-3.5 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C]";
 
 const PANEL_POINTS = [
   {
@@ -118,18 +123,16 @@ export default function ProcurerLoginPage() {
   }
 
   return (
-    // min-h leaves room for the layout's pb-28 (7rem), so the page is exactly one screen tall
-    // and doesn't scroll when the form fits.
-    <main className="min-h-[calc(100vh-7rem)] bg-white dark:!bg-[#0e0e0f]">
-      {/* Paint the page, and the strip behind the dock, the same charcoal as the home page.
-          Only applies while this page is mounted. */}
-      <style>{"html, html.dark, body, html.dark body { background: #0e0e0f !important; }"}</style>
+    // Flex column: the content area grows (flex-1) so the footer sits at the bottom of the screen.
+    // min-h leaves room for the layout's pb-28 (7rem) for the dock.
+    <main className="-mb-28 flex min-h-screen flex-col bg-[#0e0e0f] text-white">
+      <style>{PAGE_BG_CSS}</style>
 
       {/* Top bar */}
-      <header className="border-b border-neutral-100 dark:!border-white/10">
+      <header className="border-b border-white/10">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <p className="text-lg font-bold tracking-[0.3em] text-neutral-900">METIS</p>
-          <p className="text-sm text-neutral-500">
+          <p className="text-lg font-bold tracking-[0.3em] text-white">METIS</p>
+          <p className="text-sm text-white/55">
             New here?{" "}
             <Link href="/procurement/register" className="font-medium text-[#EA580C] hover:underline">
               Register as a procurer
@@ -138,8 +141,8 @@ export default function ProcurerLoginPage() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-6xl px-6 py-12">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-start">
+      <div className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
+        <div className="grid grid-cols-1 items-start gap-12 lg:grid-cols-2">
           {/* Left: form */}
           <div className="space-y-8">
             <div>
@@ -149,40 +152,36 @@ export default function ProcurerLoginPage() {
               <p className="mt-4 text-xs font-medium tracking-wide text-[#EA580C]">
                 Procurer access
               </p>
-              <h1 className="mt-2 text-3xl font-semibold leading-tight text-neutral-900">
+              <h1 className="mt-2 text-3xl font-semibold leading-tight text-white">
                 Welcome back.
               </h1>
-              <p className="mt-2 text-sm text-neutral-500">
+              <p className="mt-2 text-sm text-white/55">
                 Sign in to send quotes, track orders, and manage your supplier relationships.
               </p>
             </div>
 
             <form
               onSubmit={handleSubmit}
-              className="space-y-5 rounded-2xl border border-neutral-200 bg-white p-6 dark:!border-white/10 dark:!bg-transparent"
+              className="space-y-5 rounded-2xl border border-white/10 p-6"
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold text-neutral-900">
-                    Sign in to your account
-                  </h2>
-                  <p className="mt-0.5 text-xs text-neutral-500">
+                  <h2 className="text-sm font-semibold text-white">Sign in to your account</h2>
+                  <p className="mt-0.5 text-xs text-white/55">
                     Use the email linked to your procurement profile.
                   </p>
                 </div>
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-400 dark:!bg-white/[0.06]">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-white/40">
                   <ShieldCheck size={15} />
                 </span>
               </div>
 
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium tracking-wide text-neutral-500">
-                  Work email
-                </span>
+                <span className="text-xs font-medium tracking-wide text-white/55">Work email</span>
                 <div className="relative">
                   <Mail
                     size={15}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/40"
                   />
                   <input
                     required
@@ -197,17 +196,18 @@ export default function ProcurerLoginPage() {
 
               <label className="block space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium tracking-wide text-neutral-500">
-                    Password
-                  </span>
-                  <Link href="/procurement/forgot-password" className="text-xs text-[#EA580C] hover:underline">
+                  <span className="text-xs font-medium tracking-wide text-white/55">Password</span>
+                  <Link
+                    href="/procurement/forgot-password"
+                    className="text-xs text-[#EA580C] hover:underline"
+                  >
                     Forgot password?
                   </Link>
                 </div>
                 <div className="relative">
                   <Lock
                     size={15}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/40"
                   />
                   <input
                     required
@@ -215,13 +215,13 @@ export default function ProcurerLoginPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className={`${inputClass} pr-10`}
+                    className={`${inputClass} !pr-10`}
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? "Hide password" : "Show password"}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 transition hover:text-white/70"
                   >
                     {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                   </button>
@@ -229,7 +229,7 @@ export default function ProcurerLoginPage() {
               </label>
 
               {formError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
                   {formError}
                 </div>
               )}
@@ -243,7 +243,7 @@ export default function ProcurerLoginPage() {
                 {!isSubmitting && <ArrowRight size={15} />}
               </button>
 
-              <p className="flex items-center justify-center gap-1.5 text-xs text-neutral-400">
+              <p className="flex items-center justify-center gap-1.5 text-xs text-white/40">
                 <ShieldCheck size={13} />
                 Your account is protected with secure login.
               </p>
@@ -254,6 +254,8 @@ export default function ProcurerLoginPage() {
           <HeroPanel />
         </div>
       </div>
+
+      <PortalFooter />
     </main>
   );
 }

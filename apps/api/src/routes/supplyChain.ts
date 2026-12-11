@@ -1,132 +1,205 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import fs from "fs";
 import path from "path";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { supplierOffers, offerImages } from "../db/supplyChainSchema.js";
 import { suppliers } from "../db/suppliersSchema.js";
 import { requireSupplierAuth } from "../agent/lib/supplierAuth.js";
 import { supabase, BUCKET, isFreshUploadUrl, pathFromUrl } from "../lib/storage.js";
+import { validateOfferInput, ValidationError } from "../lib/offerValidation.js";
 
 export const supplyChainRouter = Router();
 
 // Legacy local-disk paths (old uploads). Only used to clean up old rows on delete.
 const LEGACY_IMAGE_URL_RE = /^\/uploads\/products\/[\w-]+\.(jpg|png)$/;
 
-// Currencies suppliers may price in. Adding one later is a one-line change here
-// (plus a rate for it in the fx_rates table). Keep to 2-decimal currencies for now.
-const SUPPORTED_CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "CNY", "TWD", "HKD"];
-// Existing clients don't send a currency yet, so a missing value defaults to USD
-// (matches what the Add Product form showed). An unsupported value is rejected.
-const DEFAULT_CURRENCY = "USD";
+const MAX_IMAGES = 5;
 
-const isMoney = (v: unknown): v is number =>
-  typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 10_000_000;
+// Buyers see active offers from suppliers in these states, plus offers with no supplier
+// row at all (seeded demo data). "rejected" suppliers are always hidden.
+// To hide not-yet-verified suppliers too, change this to ["verified"].
+const BUYER_VISIBLE_SUPPLIER_STATUSES = ["verified", "pending"];
 
-const hasMax2Decimals = (v: number) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6;
+type OfferRow = typeof supplierOffers.$inferSelect;
+type NewOffer = typeof supplierOffers.$inferInsert;
 
-const isWholeNumber = (v: unknown): v is number =>
-  typeof v === "number" && Number.isInteger(v) && v >= 0;
+/* ---------- helpers ---------- */
+
+// numeric columns come back from Postgres as strings; the web types expect numbers
+function serializeOffer(o: OfferRow) {
+  return {
+    ...o,
+    unitPrice: Number(o.unitPrice),
+    shippingCost: Number(o.shippingCost),
+    unitWeightGrams: o.unitWeightGrams != null ? Number(o.unitWeightGrams) : null,
+  };
+}
+
+/** offerId -> image urls in display order. Fetched in chunks to stay under query parameter limits. */
+async function loadImageUrls(offerIds: string[]): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  for (let i = 0; i < offerIds.length; i += 2000) {
+    const chunk = offerIds.slice(i, i + 2000);
+    const rows = await db
+      .select({ offerId: offerImages.offerId, url: offerImages.url })
+      .from(offerImages)
+      .where(inArray(offerImages.offerId, chunk))
+      .orderBy(asc(offerImages.sortOrder), asc(offerImages.id));
+    for (const r of rows) {
+      const list = map.get(r.offerId);
+      if (list) list.push(r.url);
+      else map.set(r.offerId, [r.url]);
+    }
+  }
+  return map;
+}
+
+function imagesFor(offer: OfferRow, map: Map<string, string[]>): string[] {
+  return map.get(offer.id) ?? (offer.imageUrl ? [offer.imageUrl] : []);
+}
+
+/** The `imageUrls` list from a request body, or undefined if the client did not send one. */
+function requestedImageUrls(body: Record<string, unknown>): string[] | undefined {
+  if (body.imageUrls === undefined) return undefined;
+  const raw = body.imageUrls;
+  if (!Array.isArray(raw)) throw new ValidationError("imageUrls must be a list");
+  if (raw.length > MAX_IMAGES) throw new ValidationError(`At most ${MAX_IMAGES} images per product`);
+  if (!raw.every((u) => typeof u === "string")) throw new ValidationError("imageUrls must be a list of text");
+  return [...new Set(raw as string[])];
+}
+
+function isUniqueViolation(err: unknown): err is { code?: string; constraint_name?: string; message?: string } {
+  const e = err as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
+function sendError(res: Response, err: unknown) {
+  if (err instanceof ValidationError) return res.status(400).json({ error: err.message });
+  if (isUniqueViolation(err)) {
+    const detail = `${err.constraint_name ?? ""} ${err.message ?? ""}`;
+    return res.status(409).json({
+      error: detail.includes("sku") ? "You already have a product with this SKU" : "This product already exists",
+    });
+  }
+  console.error(err);
+  return res.status(500).json({ error: String((err as Error)?.message ?? err) });
+}
+
+/* ---------- read ---------- */
 
 // NOTE: this endpoint is still public because the catalog page doesn't send an
-// auth header yet. Lock it down (requireSupplierAuth + filter by supplierId) in
-// the same change that adds `headers: authHeaders()` to listSupplyChainOffers.
+// auth header yet. It only returns what buyers may see: active offers from suppliers
+// that are not rejected. Suppliers read their own offers (any status) via /supply-chain/mine.
 supplyChainRouter.get("/supply-chain", async (_req, res) => {
-  const rows = await db
-    .select({
-      offer: supplierOffers,
-      verificationStatus: suppliers.verificationStatus,
-      gstVerified: suppliers.gstVerified,
-    })
-    .from(supplierOffers)
-    .leftJoin(suppliers, eq(supplierOffers.supplierId, suppliers.id))
-    .orderBy(asc(supplierOffers.item));
+  try {
+    const rows = await db
+      .select({
+        offer: supplierOffers,
+        verificationStatus: suppliers.verificationStatus,
+        gstVerified: suppliers.gstVerified,
+      })
+      .from(supplierOffers)
+      .leftJoin(suppliers, eq(supplierOffers.supplierId, suppliers.id))
+      .where(
+        and(
+          eq(supplierOffers.status, "active"),
+          or(isNull(suppliers.id), inArray(suppliers.verificationStatus, BUYER_VISIBLE_SUPPLIER_STATUSES))
+        )
+      )
+      .orderBy(asc(supplierOffers.item));
 
-  const offers = rows.map((r) => ({
-    ...r.offer,
-    // numeric columns come back from Postgres as strings; the web types expect numbers
-    unitPrice: Number(r.offer.unitPrice),
-    shippingCost: Number(r.offer.shippingCost),
-    verificationStatus: r.verificationStatus ?? null,
-    gstVerified: r.gstVerified ?? false,
-  }));
+    const imageMap = await loadImageUrls(rows.map((r) => r.offer.id));
 
-  res.json({ offers });
+    const offers = rows.map((r) => ({
+      ...serializeOffer(r.offer),
+      images: imagesFor(r.offer, imageMap),
+      verificationStatus: r.verificationStatus ?? null,
+      gstVerified: r.gstVerified ?? false,
+    }));
+
+    res.json({ offers });
+  } catch (err) {
+    sendError(res, err);
+  }
 });
+
+// The logged-in supplier's own offers, any status (draft / inactive included).
+// Must be registered before "/supply-chain/:id".
+supplyChainRouter.get("/supply-chain/mine", requireSupplierAuth, async (req, res) => {
+  try {
+    const rows = await db
+      .select({
+        offer: supplierOffers,
+        verificationStatus: suppliers.verificationStatus,
+        gstVerified: suppliers.gstVerified,
+      })
+      .from(supplierOffers)
+      .leftJoin(suppliers, eq(supplierOffers.supplierId, suppliers.id))
+      .where(eq(supplierOffers.supplierId, req.supplier!.supplierId))
+      .orderBy(desc(supplierOffers.createdAt));
+
+    const imageMap = await loadImageUrls(rows.map((r) => r.offer.id));
+
+    res.json({
+      offers: rows.map((r) => ({
+        ...serializeOffer(r.offer),
+        images: imagesFor(r.offer, imageMap),
+        verificationStatus: r.verificationStatus ?? null,
+        gstVerified: r.gstVerified ?? false,
+      })),
+    });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// One of the logged-in supplier's own offers (used by the edit page).
+// Same 404 for "doesn't exist" and "not yours".
+supplyChainRouter.get("/supply-chain/:id", requireSupplierAuth, async (req, res) => {
+  try {
+    const [row] = await db
+      .select({
+        offer: supplierOffers,
+        verificationStatus: suppliers.verificationStatus,
+        gstVerified: suppliers.gstVerified,
+      })
+      .from(supplierOffers)
+      .leftJoin(suppliers, eq(supplierOffers.supplierId, suppliers.id))
+      .where(and(eq(supplierOffers.id, req.params.id), eq(supplierOffers.supplierId, req.supplier!.supplierId)));
+
+    if (!row) return res.status(404).json({ error: "Offer not found" });
+
+    const imageMap = await loadImageUrls([row.offer.id]);
+    res.json({
+      offer: {
+        ...serializeOffer(row.offer),
+        images: imagesFor(row.offer, imageMap),
+        verificationStatus: row.verificationStatus ?? null,
+        gstVerified: row.gstVerified ?? false,
+      },
+    });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+/* ---------- create ---------- */
 
 supplyChainRouter.post("/supply-chain", requireSupplierAuth, async (req, res) => {
   try {
     // supplierId / supplierName are deliberately NOT read from the body -
     // they come from the logged-in supplier, so nobody can list under another company.
-    const {
-      item,
-      description,
-      category,
-      supplierType,
-      unitPrice,
-      unitOfMeasure,
-      leadTimeDays,
-      dispatchStatus,
-      shippingCost,
-      moq,
-      quantityAvailable,
-      aiScore,
-      specs,
-      taxType,
-      taxRate,
-      taxInclusive,
-      imageUrl,
-      currency,
-    } = req.body ?? {};
-
-    if (!item || unitPrice == null || leadTimeDays == null || quantityAvailable == null) {
-      return res.status(400).json({
-        error: "item, unitPrice, leadTimeDays, and quantityAvailable are required",
-      });
-    }
-
-    // ---- Currency ----
-    const cur = currency ?? DEFAULT_CURRENCY;
-    if (typeof cur !== "string" || !SUPPORTED_CURRENCIES.includes(cur)) {
-      return res.status(400).json({
-        error: `Unsupported currency. Use one of: ${SUPPORTED_CURRENCIES.join(", ")}`,
-      });
-    }
-
-    // ---- Money ----
-    const shipping = shippingCost ?? 0;
-    if (!isMoney(unitPrice) || !isMoney(shipping)) {
-      return res
-        .status(400)
-        .json({ error: "unitPrice and shippingCost must be non-negative numbers" });
-    }
-    if (!hasMax2Decimals(unitPrice) || !hasMax2Decimals(shipping)) {
-      return res
-        .status(400)
-        .json({ error: "unitPrice and shippingCost can have at most 2 decimal places" });
-    }
-    if (unitPrice <= 0) {
-      return res.status(400).json({ error: "unitPrice must be greater than 0" });
-    }
-
-    // ---- Quantities and lead time ----
-    const moqValue = moq ?? 1;
-    if (!isWholeNumber(leadTimeDays) || !isWholeNumber(quantityAvailable) || !isWholeNumber(moqValue)) {
-      return res
-        .status(400)
-        .json({ error: "leadTimeDays, quantityAvailable and moq must be whole numbers (0 or more)" });
-    }
-    if (moqValue < 1) {
-      return res.status(400).json({ error: "moq must be at least 1" });
-    }
-
-    // ---- Tax (declared by the supplier) ----
-    if (taxRate != null && (typeof taxRate !== "number" || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) {
-      return res.status(400).json({ error: "taxRate must be a number between 0 and 100" });
-    }
+    // aiScore is ignored too: only Metis computes it.
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const values = validateOfferInput(body, { mode: "create" });
 
     const [supplier] = await db
-      .select({ id: suppliers.id, businessName: suppliers.businessName })
+      .select({
+        id: suppliers.id,
+        businessName: suppliers.businessName,
+        businessType: suppliers.businessType,
+      })
       .from(suppliers)
       .where(eq(suppliers.id, req.supplier!.supplierId))
       .limit(1);
@@ -136,61 +209,52 @@ supplyChainRouter.post("/supply-chain", requireSupplierAuth, async (req, res) =>
     }
 
     // Only accept image URLs produced by our own upload endpoint (routes/uploads.ts).
-    const safeImageUrl = isFreshUploadUrl(imageUrl) ? imageUrl : null;
+    // `imageUrls` is the new list field; `imageUrl` is the old single-image field.
+    let imageUrls: string[] = [];
+    const requested = requestedImageUrls(body);
+    if (requested) {
+      if (!requested.every((u) => isFreshUploadUrl(u))) {
+        throw new ValidationError("Invalid image URL. Upload the image first.");
+      }
+      imageUrls = requested;
+    } else if (typeof body.imageUrl === "string" && isFreshUploadUrl(body.imageUrl)) {
+      imageUrls = [body.imageUrl];
+    }
 
-    // Offer and its first image row are created together or not at all.
+    // Offer and its image rows are created together or not at all.
     const offer = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(supplierOffers)
         .values({
-          item,
-          description: description ?? null,
-          category: category ?? null,
-          supplierName: supplier.businessName,
-          supplierType: supplierType ?? null,
-          // numeric columns take strings
-          unitPrice: unitPrice.toFixed(2),
-          currency: cur,
-          unitOfMeasure: unitOfMeasure ?? "piece",
-          leadTimeDays,
-          dispatchStatus: dispatchStatus ?? "Dispatch ready",
-          shippingCost: shipping.toFixed(2),
-          moq: moqValue,
-          quantityAvailable,
-          aiScore: aiScore ?? null,
-          specs: specs ?? null,
-          taxType: taxType ?? null,
-          taxRate: taxRate != null ? String(taxRate) : null,
-          taxInclusive: taxInclusive ?? false,
+          ...(values as NewOffer),
           supplierId: supplier.id,
-          imageUrl: safeImageUrl,
+          supplierName: supplier.businessName,
+          // The supplier's profile type is the fallback when the form doesn't send one.
+          supplierType: values.supplierType ?? supplier.businessType ?? null,
+          imageUrl: imageUrls[0] ?? null,
         })
         .returning();
 
-      if (safeImageUrl) {
-        await tx.insert(offerImages).values({
-          offerId: created.id,
-          url: safeImageUrl,
-          publicId: pathFromUrl(safeImageUrl), // storage path, used when deleting
-          sortOrder: 0,
-        });
+      if (imageUrls.length > 0) {
+        await tx.insert(offerImages).values(
+          imageUrls.map((url, i) => ({
+            offerId: created.id,
+            url,
+            publicId: pathFromUrl(url), // storage path, used when deleting
+            sortOrder: i,
+          }))
+        );
       }
       return created;
     });
 
-    res.status(201).json({
-      offer: {
-        ...offer,
-        unitPrice: Number(offer.unitPrice),
-        shippingCost: Number(offer.shippingCost),
-      },
-    });
+    res.status(201).json({ offer: { ...serializeOffer(offer), images: imageUrls } });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: String((err as Error)?.message ?? err) });
+    sendError(res, err);
   }
 });
 
+/* ---------- update ---------- */
 
 supplyChainRouter.put("/supply-chain/:id", requireSupplierAuth, async (req, res) => {
   try {
@@ -205,141 +269,91 @@ supplyChainRouter.put("/supply-chain/:id", requireSupplierAuth, async (req, res)
       return res.status(404).json({ error: "Offer not found" });
     }
 
-    // supplierId / supplierName are never read from the body.
-    const {
-      item,
-      description,
-      category,
-      supplierType,
-      unitPrice,
-      unitOfMeasure,
-      leadTimeDays,
-      dispatchStatus,
-      shippingCost,
-      moq,
-      quantityAvailable,
-      aiScore,
-      specs,
-      taxType,
-      taxRate,
-      taxInclusive,
-      imageUrl,
-      currency,
-    } = req.body ?? {};
+    // supplierId / supplierName are never read from the body, and aiScore is ignored.
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const changes: Partial<NewOffer> = validateOfferInput(body, { mode: "update", existing });
 
-    const changes: Partial<typeof supplierOffers.$inferInsert> = {};
+    // ---- Images ----
+    // `imageUrls` (new) is the complete ordered list: URLs already on this offer are kept,
+    // fresh uploads are added, anything missing is removed.
+    // `imageUrl` (old single-image field) replaces everything with that one fresh upload.
+    const existingImages = await db
+      .select({ id: offerImages.id, url: offerImages.url, publicId: offerImages.publicId })
+      .from(offerImages)
+      .where(eq(offerImages.offerId, existing.id));
 
-    if (item !== undefined) {
-      if (typeof item !== "string" || !item.trim()) {
-        return res.status(400).json({ error: "item cannot be empty" });
+    let desired = requestedImageUrls(body);
+    if (
+      desired === undefined &&
+      typeof body.imageUrl === "string" &&
+      isFreshUploadUrl(body.imageUrl) &&
+      body.imageUrl !== existing.imageUrl
+    ) {
+      desired = [body.imageUrl];
+    }
+
+    // Files to delete from storage after the database update succeeds.
+    const removedStoragePaths = new Set<string>();
+    const removedLegacyUrls: string[] = [];
+
+    if (desired) {
+      const known = new Set(existingImages.map((i) => i.url));
+      if (existing.imageUrl) known.add(existing.imageUrl);
+      for (const url of desired) {
+        if (!known.has(url) && !isFreshUploadUrl(url)) {
+          throw new ValidationError("Invalid image URL. Upload the image first.");
+        }
       }
-      changes.item = item.trim();
-    }
-    if (description !== undefined) changes.description = description || null;
-    if (category !== undefined) changes.category = category || null;
-    if (supplierType !== undefined) changes.supplierType = supplierType || null;
-    if (unitOfMeasure !== undefined) changes.unitOfMeasure = unitOfMeasure;
-    if (dispatchStatus !== undefined) changes.dispatchStatus = dispatchStatus;
-    if (taxType !== undefined) changes.taxType = taxType || null;
-    if (taxInclusive !== undefined) changes.taxInclusive = !!taxInclusive;
-    if (aiScore !== undefined) changes.aiScore = aiScore ?? null;
-    if (specs !== undefined) {
-      changes.specs = specs && Object.keys(specs).length > 0 ? specs : null;
-    }
+      changes.imageUrl = desired[0] ?? null;
 
-    if (currency !== undefined) {
-      if (typeof currency !== "string" || !SUPPORTED_CURRENCIES.includes(currency)) {
-        return res.status(400).json({
-          error: `Unsupported currency. Use one of: ${SUPPORTED_CURRENCIES.join(", ")}`,
-        });
-      }
-      changes.currency = currency;
-    }
-
-    if (unitPrice !== undefined) {
-      if (!isMoney(unitPrice) || !hasMax2Decimals(unitPrice) || unitPrice <= 0) {
-        return res
-          .status(400)
-          .json({ error: "unitPrice must be greater than 0 with at most 2 decimal places" });
-      }
-      changes.unitPrice = unitPrice.toFixed(2);
-    }
-    if (shippingCost !== undefined) {
-      if (!isMoney(shippingCost) || !hasMax2Decimals(shippingCost)) {
-        return res
-          .status(400)
-          .json({ error: "shippingCost must be a non-negative number with at most 2 decimal places" });
-      }
-      changes.shippingCost = shippingCost.toFixed(2);
-    }
-
-    if (leadTimeDays !== undefined) {
-      if (!isWholeNumber(leadTimeDays)) {
-        return res.status(400).json({ error: "leadTimeDays must be a whole number (0 or more)" });
-      }
-      changes.leadTimeDays = leadTimeDays;
-    }
-    if (quantityAvailable !== undefined) {
-      if (!isWholeNumber(quantityAvailable)) {
-        return res.status(400).json({ error: "quantityAvailable must be a whole number (0 or more)" });
-      }
-      changes.quantityAvailable = quantityAvailable;
-    }
-    if (moq !== undefined) {
-      if (!isWholeNumber(moq) || moq < 1) {
-        return res.status(400).json({ error: "moq must be a whole number of at least 1" });
-      }
-      changes.moq = moq;
-    }
-
-    if (taxRate !== undefined) {
-      if (taxRate !== null && (typeof taxRate !== "number" || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) {
-        return res.status(400).json({ error: "taxRate must be a number between 0 and 100" });
-      }
-      changes.taxRate = taxRate != null ? String(taxRate) : null;
-    }
-
-    // A new image is only accepted if it came from our own upload endpoint.
-    // Anything else (including the existing URL being re-sent) leaves the image alone.
-    const newImageUrl = isFreshUploadUrl(imageUrl) && imageUrl !== existing.imageUrl ? imageUrl : null;
-    if (newImageUrl) changes.imageUrl = newImageUrl;
-
-    if (Object.keys(changes).length === 0) {
-      return res.status(400).json({ error: "No valid fields to update" });
-    }
-
-    // Remember the old files so they can be removed after the DB update succeeds.
-    let oldPaths: string[] = [];
-    if (newImageUrl) {
-      const oldImages = await db
-        .select({ url: offerImages.url, publicId: offerImages.publicId })
-        .from(offerImages)
-        .where(eq(offerImages.offerId, existing.id));
-      const set = new Set<string>();
-      for (const img of oldImages) {
+      const keep = new Set(desired);
+      for (const img of existingImages) {
+        if (keep.has(img.url)) continue;
         const p = img.publicId ?? pathFromUrl(img.url);
-        if (p) set.add(p);
+        if (p) removedStoragePaths.add(p);
+        if (LEGACY_IMAGE_URL_RE.test(img.url)) removedLegacyUrls.push(img.url);
       }
-      const coverPath = pathFromUrl(existing.imageUrl);
-      if (coverPath) set.add(coverPath);
-      oldPaths = [...set];
+      if (existing.imageUrl && !keep.has(existing.imageUrl)) {
+        const p = pathFromUrl(existing.imageUrl);
+        if (p) removedStoragePaths.add(p);
+        if (LEGACY_IMAGE_URL_RE.test(existing.imageUrl)) removedLegacyUrls.push(existing.imageUrl);
+      }
+    }
+
+    if (Object.keys(changes).length === 0 && !desired) {
+      return res.status(400).json({ error: "No valid fields to update" });
     }
 
     const updated = await db.transaction(async (tx) => {
       const [row] = await tx
         .update(supplierOffers)
-        .set(changes)
+        .set({ ...changes, updatedAt: new Date() })
         .where(and(eq(supplierOffers.id, existing.id), eq(supplierOffers.supplierId, supplierId)))
         .returning();
+      if (!row) return null;
 
-      if (newImageUrl) {
-        await tx.delete(offerImages).where(eq(offerImages.offerId, existing.id));
-        await tx.insert(offerImages).values({
-          offerId: existing.id,
-          url: newImageUrl,
-          publicId: pathFromUrl(newImageUrl),
-          sortOrder: 0,
-        });
+      if (desired) {
+        const keep = new Set(desired);
+        const byUrl = new Map(existingImages.map((i) => [i.url, i]));
+
+        const removeIds = existingImages.filter((i) => !keep.has(i.url)).map((i) => i.id);
+        if (removeIds.length > 0) {
+          await tx.delete(offerImages).where(inArray(offerImages.id, removeIds));
+        }
+        for (let i = 0; i < desired.length; i++) {
+          const url = desired[i];
+          const have = byUrl.get(url);
+          if (have) {
+            await tx.update(offerImages).set({ sortOrder: i }).where(eq(offerImages.id, have.id));
+          } else {
+            await tx.insert(offerImages).values({
+              offerId: existing.id,
+              url,
+              publicId: pathFromUrl(url),
+              sortOrder: i,
+            });
+          }
+        }
       }
       return row;
     });
@@ -348,28 +362,23 @@ supplyChainRouter.put("/supply-chain/:id", requireSupplierAuth, async (req, res)
       return res.status(404).json({ error: "Offer not found" });
     }
 
-    // Clean up the replaced image (failures are logged, not fatal).
-    if (oldPaths.length > 0) {
-      const { error } = await supabase.storage.from(BUCKET).remove(oldPaths);
+    // Clean up replaced / removed images (failures are logged, not fatal).
+    if (removedStoragePaths.size > 0) {
+      const { error } = await supabase.storage.from(BUCKET).remove([...removedStoragePaths]);
       if (error) console.error("Storage cleanup failed:", error);
     }
-    if (newImageUrl && existing.imageUrl && LEGACY_IMAGE_URL_RE.test(existing.imageUrl)) {
-      fs.promises.unlink(path.join(process.cwd(), existing.imageUrl)).catch(() => {});
+    for (const url of removedLegacyUrls) {
+      fs.promises.unlink(path.join(process.cwd(), url)).catch(() => {});
     }
 
-    res.json({
-      offer: {
-        ...updated,
-        unitPrice: Number(updated.unitPrice),
-        shippingCost: Number(updated.shippingCost),
-      },
-    });
+    const imageMap = await loadImageUrls([updated.id]);
+    res.json({ offer: { ...serializeOffer(updated), images: imagesFor(updated, imageMap) } });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: String((err as Error)?.message ?? err) });
+    sendError(res, err);
   }
 });
 
+/* ---------- delete ---------- */
 
 supplyChainRouter.delete("/supply-chain/:id", requireSupplierAuth, async (req, res) => {
   try {
