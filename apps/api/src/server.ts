@@ -87,6 +87,7 @@ app.use("/api/rfq-orders", rfqAcceptRouter);
 app.use("/api/rfq-orders", rfqRevisionRouter);
 app.use("/api", tariffRouter);
 app.use("/api", supplierTrustRouter);
+app.use("/api", supplierOrdersRouter); 
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 

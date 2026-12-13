@@ -158,6 +158,9 @@ export interface RfqResult {
   emailed?: boolean;          // false = saved but email failed; undefined = RFQ already existed, nothing sent
   sentAt?: string;
   error?: string;
+  lineItemIndexes?: number[];
+  stage?: "sent" | "confirmed" | "declined" | "expired" | "paid" | "shipped" | "delivered" | "cancelled";
+  estimatedTotal?: number;
 }
 
 export type ProcurementStatus =

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -292,219 +293,233 @@ export function QuoteModal({
 
   return (
     <>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-        onClick={onClose}
-        role="presentation"
-      >
+      {/* Rendered in a portal on document.body so no clipped or scrolling parent can cut it off.
+          Layout: fixed header, scrolling middle, footer that always stays visible. */}
+      {createPortal(
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Quote from ${rfq.supplier.businessName}`}
-          onClick={(e) => e.stopPropagation()}
-          className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 text-neutral-900 shadow-xl"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={onClose}
+          role="presentation"
         >
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                Supplier quote
-              </p>
-              <h3 className="mt-1 text-sm font-semibold">{rfq.supplier.businessName}</h3>
-              <p className="text-xs text-neutral-500">
-                {rfq.referenceNumber} · received {fmtDate(quote.createdAt)}
-              </p>
-            </div>
-            <button
-              onClick={onClose}
-              aria-label="Close"
-              className="text-neutral-400 transition hover:text-neutral-700"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="mt-4 overflow-x-auto rounded-lg border border-neutral-200">
-            <table className="w-full text-xs">
-              <thead className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-                <tr>
-                  <th className="px-3 py-2 text-left">Item</th>
-                  <th className="px-3 py-2 text-right">Qty</th>
-                  <th className="px-3 py-2 text-right">Unit price</th>
-                  <th className="px-3 py-2 text-right">Line total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-200">
-                {lines.map((l, i) => (
-                  <tr key={i}>
-                    <td className="px-3 py-2 font-medium">{l.name}</td>
-                    <td className="px-3 py-2 text-right">{l.quantity ?? "—"}</td>
-                    <td className="px-3 py-2 text-right font-mono">
-                      {l.unitPrice == null ? "—" : formatMoney(l.unitPrice, currency)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono">
-                      {l.amount == null ? "—" : formatMoney(l.amount, currency)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between rounded-lg bg-neutral-50 px-3 py-2.5">
-                        <span className="text-xs font-medium text-neutral-600">Goods total (before tax and shipping)</span>
-            <span className="text-sm font-semibold">
-              {orderTotal == null ? "—" : formatMoney(orderTotal, currency)}
-            </span>
-          </div>
-
-          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
-            <div>
-              <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Lead time</dt>
-              <dd className="mt-0.5">
-                {quote.leadTimeDays == null
-                  ? "—"
-                  : `${quote.leadTimeDays} ${quote.leadTimeDays === 1 ? "day" : "days"}`}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Valid until</dt>
-              <dd className="mt-0.5">{fmtDate(quote.validUntil)}</dd>
-            </div>
-            <div className="col-span-2">
-              <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Payment terms</dt>
-              <dd className="mt-0.5">{quote.paymentTerms || "—"}</dd>
-            </div>
-            {quote.notes && (
-              <div className="col-span-2">
-                <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                  Notes from the supplier
-                </dt>
-                <dd className="mt-0.5 whitespace-pre-wrap">{quote.notes}</dd>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Quote from ${rfq.supplier.businessName}`}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white text-neutral-900 shadow-xl"
+          >
+            {/* Header */}
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-neutral-200 p-5">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                  Supplier quote
+                </p>
+                <h3 className="mt-1 text-sm font-semibold">{rfq.supplier.businessName}</h3>
+                <p className="text-xs text-neutral-500">
+                  {rfq.referenceNumber} · received {fmtDate(quote.createdAt)}
+                </p>
               </div>
-            )}
-          </dl>
-
-          {/* Order placed but not paid yet */}
-          {isUnpaid && order && (
-            <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              <p className="flex items-center gap-1.5 font-semibold">
-                <Clock size={13} />
-                Order placed · payment pending
-              </p>
-              <p className="mt-1">
-                Order #{shortId(order.id)}
-                                {order.total != null ? ` · ${formatMoney(order.total, order.currency)}` : ""}. Pay to confirm
-                the order.
-              </p>
               <button
-                onClick={() => setCheckoutOpen(true)}
-                className="mt-3 rounded-md bg-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#EA580C]/90"
+                onClick={onClose}
+                aria-label="Close"
+                className="text-neutral-400 transition hover:text-neutral-700"
               >
-                Pay now
+                <X size={16} />
               </button>
             </div>
-          )}
 
-          {/* Paid */}
-          {isPaid && order && (
-            <div className="mt-5 rounded-lg border border-green-200 bg-green-50 p-3 text-xs text-green-800">
-              <p className="flex items-center gap-1.5 font-semibold">
-                <Check size={13} strokeWidth={3} />
-                Quote accepted and paid
-              </p>
-              <p className="mt-1">
-                Order #{shortId(order.id)} ·{" "}
-                {pay.isSuccess ? ORDER_STATUS_LABEL.confirmed : ORDER_STATUS_LABEL[order.status] ?? order.status}
-                {order.total != null ? ` · ${formatMoney(order.total, order.currency)}` : ""}
-              </p>
-                <p className="mt-1 text-green-700">The supplier can now ship this order.</p>
-              <Link
-                href={`/billing?highlight=${order.id}`}
-                className="mt-3 inline-block rounded-md border border-green-300 bg-white px-3 py-1.5 text-[11px] font-medium text-green-800 transition hover:bg-green-100"
-              >
-                View order in billing
-              </Link>
-            </div>
-          )}
-
-          {/* Any other order state (for example cancelled) */}
-          {order && !isPaid && !isUnpaid && (
-            <div className="mt-5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700">
-              Order #{shortId(order.id)} · {ORDER_STATUS_LABEL[order.status] ?? order.status}
-            </div>
-          )}
-
-          {/* Still open: accept form */}
-          {canAccept && confirming && (
-            <div className="mt-5 rounded-lg border border-[#EA580C]/30 bg-[#EA580C]/5 p-3">
-              <p className="text-xs font-semibold">Accept this quote and place the order</p>
-              <p className="mt-1 text-[11px] text-neutral-600">
-                                Goods total {orderTotal == null ? "—" : formatMoney(orderTotal, currency)}. Any tax and shipping
-                from the agreed listing are added, and you&apos;ll see the full total before you pay.
-              </p>
-
-              <label className="mt-3 block text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-                Delivery address
-                <textarea
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  rows={3}
-                  maxLength={500}
-                  placeholder="Where should the supplier deliver?"
-                  className="mt-1 w-full rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-neutral-900 outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-[#EA580C]/20"
-                />
-              </label>
-
-              <label className="mt-3 block text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-                Notes for the supplier (optional)
-                <textarea
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  rows={2}
-                  maxLength={1000}
-                  className="mt-1 w-full rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-neutral-900 outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-[#EA580C]/20"
-                />
-              </label>
-
-              {accept.isError && <p className="mt-2 text-xs text-red-600">{(accept.error as Error).message}</p>}
-
-              <div className="mt-3 flex justify-end gap-2">
-                <button
-                  onClick={() => setConfirming(false)}
-                  disabled={accept.isPending}
-                  className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:border-neutral-300 disabled:opacity-40"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => accept.mutate()}
-                  disabled={accept.isPending || address.trim().length < 5}
-                  className="rounded-md bg-[#EA580C] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#EA580C]/90 disabled:opacity-40"
-                >
-                  {accept.isPending ? "Placing order…" : "Confirm & continue to payment"}
-                </button>
+            {/* Scrolling body */}
+            <div className="flex-1 overflow-y-auto p-5">
+              <div className="overflow-x-auto rounded-lg border border-neutral-200">
+                <table className="w-full text-xs">
+                  <thead className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Item</th>
+                      <th className="px-3 py-2 text-right">Qty</th>
+                      <th className="px-3 py-2 text-right">Unit price</th>
+                      <th className="px-3 py-2 text-right">Line total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200">
+                    {lines.map((l, i) => (
+                      <tr key={i}>
+                        <td className="px-3 py-2 font-medium">{l.name}</td>
+                        <td className="px-3 py-2 text-right">{l.quantity ?? "—"}</td>
+                        <td className="px-3 py-2 text-right font-mono">
+                          {l.unitPrice == null ? "—" : formatMoney(l.unitPrice, currency)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono">
+                          {l.amount == null ? "—" : formatMoney(l.amount, currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </div>
-          )}
 
-          <div className="mt-5 flex justify-end gap-2">
-            <button
-              onClick={onClose}
-              className="rounded-md border border-neutral-200 bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition hover:border-neutral-300"
-            >
-              Close
-            </button>
-            {canAccept && !confirming && (
-              <button
-                onClick={() => setConfirming(true)}
-                className="rounded-md bg-[#EA580C] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#EA580C]/90"
-              >
-                Accept quote
-              </button>
-            )}
+              <div className="mt-3 flex items-center justify-between rounded-lg bg-neutral-50 px-3 py-2.5">
+                <span className="text-xs font-medium text-neutral-600">Goods total (before tax and shipping)</span>
+                <span className="text-sm font-semibold">
+                  {orderTotal == null ? "—" : formatMoney(orderTotal, currency)}
+                </span>
+              </div>
+
+              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Lead time</dt>
+                  <dd className="mt-0.5">
+                    {quote.leadTimeDays == null
+                      ? "—"
+                      : `${quote.leadTimeDays} ${quote.leadTimeDays === 1 ? "day" : "days"}`}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Valid until</dt>
+                  <dd className="mt-0.5">{fmtDate(quote.validUntil)}</dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Payment terms</dt>
+                  <dd className="mt-0.5">{quote.paymentTerms || "—"}</dd>
+                </div>
+                {quote.notes && (
+                  <div className="col-span-2">
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                      Notes from the supplier
+                    </dt>
+                    <dd className="mt-0.5 whitespace-pre-wrap">{quote.notes}</dd>
+                  </div>
+                )}
+              </dl>
+
+              {/* Order placed but not paid yet */}
+              {isUnpaid && order && (
+                <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    <Clock size={13} />
+                    Order placed · payment pending
+                  </p>
+                  <p className="mt-1">
+                    Order #{shortId(order.id)}
+                    {order.total != null ? ` · ${formatMoney(order.total, order.currency)}` : ""}. Pay to confirm
+                    the order.
+                  </p>
+                  <button
+                    onClick={() => setCheckoutOpen(true)}
+                    className="mt-3 rounded-md bg-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#EA580C]/90"
+                  >
+                    Pay now
+                  </button>
+                </div>
+              )}
+
+              {/* Paid */}
+              {isPaid && order && (
+                <div className="mt-5 rounded-lg border border-green-200 bg-green-50 p-3 text-xs text-green-800">
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    <Check size={13} strokeWidth={3} />
+                    Quote accepted and paid
+                  </p>
+                  <p className="mt-1">
+                    Order #{shortId(order.id)} ·{" "}
+                    {pay.isSuccess ? ORDER_STATUS_LABEL.confirmed : ORDER_STATUS_LABEL[order.status] ?? order.status}
+                    {order.total != null ? ` · ${formatMoney(order.total, order.currency)}` : ""}
+                  </p>
+                  <p className="mt-1 text-green-700">The supplier can now ship this order.</p>
+                  <Link
+                    href={`/billing?highlight=${order.id}`}
+                    className="mt-3 inline-block rounded-md border border-green-300 bg-white px-3 py-1.5 text-[11px] font-medium text-green-800 transition hover:bg-green-100"
+                  >
+                    View order in billing
+                  </Link>
+                </div>
+              )}
+
+              {/* Any other order state (for example cancelled) */}
+              {order && !isPaid && !isUnpaid && (
+                <div className="mt-5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700">
+                  Order #{shortId(order.id)} · {ORDER_STATUS_LABEL[order.status] ?? order.status}
+                </div>
+              )}
+
+              {/* Still open: accept form (its buttons live in the footer so they never scroll away) */}
+              {canAccept && confirming && (
+                <div className="mt-5 rounded-lg border border-[#EA580C]/30 bg-[#EA580C]/5 p-3">
+                  <p className="text-xs font-semibold">Accept this quote and place the order</p>
+                  <p className="mt-1 text-[11px] text-neutral-600">
+                    Goods total {orderTotal == null ? "—" : formatMoney(orderTotal, currency)}. Any tax and shipping
+                    from the agreed listing are added, and you&apos;ll see the full total before you pay.
+                  </p>
+
+                  <label className="mt-3 block text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                    Delivery address
+                    <textarea
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      rows={3}
+                      maxLength={500}
+                      placeholder="Where should the supplier deliver?"
+                      className="mt-1 w-full rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-neutral-900 outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-[#EA580C]/20"
+                    />
+                  </label>
+
+                  <label className="mt-3 block text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                    Notes for the supplier (optional)
+                    <textarea
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      rows={2}
+                      maxLength={1000}
+                      className="mt-1 w-full rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-neutral-900 outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-[#EA580C]/20"
+                    />
+                  </label>
+
+                  {accept.isError && <p className="mt-2 text-xs text-red-600">{(accept.error as Error).message}</p>}
+                </div>
+              )}
+            </div>
+
+            {/* Footer: always visible */}
+            <div className="flex shrink-0 justify-end gap-2 border-t border-neutral-200 p-4">
+              {canAccept && confirming ? (
+                <>
+                  <button
+                    onClick={() => setConfirming(false)}
+                    disabled={accept.isPending}
+                    className="rounded-md border border-neutral-200 bg-white px-4 py-2 text-xs font-medium text-neutral-700 hover:border-neutral-300 disabled:opacity-40"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => accept.mutate()}
+                    disabled={accept.isPending || address.trim().length < 5}
+                    className="rounded-md bg-[#EA580C] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#EA580C]/90 disabled:opacity-40"
+                  >
+                    {accept.isPending ? "Placing order…" : "Confirm & continue to payment"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={onClose}
+                    className="rounded-md border border-neutral-200 bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition hover:border-neutral-300"
+                  >
+                    Close
+                  </button>
+                  {canAccept && (
+                    <button
+                      onClick={() => setConfirming(true)}
+                      className="rounded-md bg-[#EA580C] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#EA580C]/90"
+                    >
+                      Accept quote
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      </div>
+        </div>,
+        document.body
+      )}
 
       {/* Rendered beside the quote window (not inside it) so clicks in it never close the quote window. */}
       {order && (

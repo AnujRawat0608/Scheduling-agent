@@ -45,6 +45,10 @@ export type QuoteSource = "registered" | "web" | "catalog";
 /** Which suppliers to search: only registered ones, registered + the web, or only the web. */
 export type SourceMode = "registered" | "both" | "web";
 
+export type RfqStage =
+  | "sent" | "confirmed" | "declined" | "expired"
+  | "paid" | "shipped" | "delivered" | "cancelled";
+
 export interface SupplierQuote {
   supplierName: string;
   supplierId: string | null;
@@ -165,6 +169,15 @@ export interface RfqResult {
   /** false = the RFQ was saved (supplier sees it in their dashboard) but the email did not go out. */
   emailed?: boolean;
   error?: string;
+  lineItemIndexes?: number[];
+stage?: RfqStage;
+estimatedTotal?: number;
+confirmedTotal?: number;
+confirmedCurrency?: string;
+confirmedLeadTimeDays?: number;
+carrier?: string;
+trackingNumber?: string;
+orderType?: "catalog" | "quote"
 }
 
 export type Priority = "balanced" | "cheapest" | "fastest";
@@ -305,5 +318,38 @@ export async function rejectProcurementTask(
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error ?? `Failed to reject task ${id}`);
   }
+  return res.json();
+}
+
+export async function requestQuoteFromSupplier(
+  id: string,
+  input: { lineItemIndex: number; supplierId: string; offerItem?: string; unitPrice: number }
+) {
+  const res = await authedFetch(`/procurement/${id}/rfq`, { method: "POST", body: JSON.stringify(input) });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't send the RFQ");
+  return res.json();
+}
+
+export async function cancelRfq(id: string, rfqId: string) {
+  const res = await authedFetch(`/procurement/${id}/rfq/${rfqId}/cancel`, { method: "POST" });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't cancel the RFQ");
+  return res.json();
+}
+
+export async function startRfqPayment(id: string, rfqId: string): Promise<{ paymentUrl: string }> {
+  const res = await authedFetch(`/procurement/${id}/rfq/${rfqId}/pay`, { method: "POST" });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't start payment");
+  return res.json();
+}
+
+export async function orderFromCatalog(
+  id: string,
+  input: { lineItemIndex: number; supplierId: string; quantity: number }
+) {
+  const res = await authedFetch(`/procurement/${id}/order`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't place the order");
   return res.json();
 }

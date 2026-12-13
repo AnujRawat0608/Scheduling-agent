@@ -10,8 +10,7 @@ import { hasProcurerToken, fetchCurrentProcurer, updateProcurerCountry } from ".
 import { parseBomFile, bomToPromptText } from "../../../lib/bomParser";
 import { RiskAssessmentBadge } from "../../../components/RiskAssessmentBadge";
 import { SupplierBadge } from "../../../components/SupplierBadge";
-import { findApprovalTarget, buildRfqMailHref } from "../../../lib/procurementSourcing";
-import { ExternalLink, Check, ChevronDown, AlertTriangle } from "lucide-react";
+import { ExternalLink, ChevronDown, AlertTriangle } from "lucide-react";
 import { AgentActivity } from "../../../components/AgentActivity";
 import { RfqQuoteStatus } from "../../../components/RfqQuoteStatus";
 import { RiskNewsFeed } from "../../../components/RiskNews";
@@ -21,26 +20,24 @@ import { RequestComposer } from "../../../components/RequestComposer";
 import {
   createProcurementTask,
   fetchProcurementTask,
-  approveProcurementTask,
-  rejectProcurementTask,
+  requestQuoteFromSupplier,
+  cancelRfq,
+  startRfqPayment,
   type QuoteScore,
   type FulfillmentPlan,
+  type FulfillmentLeg,
   type RiskAssessment,
+  type RfqResult,
+  type RfqStage,
   type WebReply,
 } from "../../../lib/procurementApi";
+
+// NOTE: QuoteScore needs `moq` and `quantityAvailable` (numbers), and RfqResult needs
+// `orderType?: "catalog" | "quote"`, in lib/procurementApi.ts.
 
 type Priority = "balanced" | "cheapest" | "fastest";
 // Which suppliers to search. Sent to the backend as `sourceMode`.
 type SearchScope = "registered" | "both" | "web";
-
-type RejectCategory = "price" | "risk" | "lead_time" | "supplier" | "other";
-const REJECT_REASONS: { value: RejectCategory; label: string }[] = [
-  { value: "price", label: "Price too high" },
-  { value: "risk", label: "Route or supply risk" },
-  { value: "lead_time", label: "Lead time too long" },
-  { value: "supplier", label: "Don't trust this supplier" },
-  { value: "other", label: "Other" },
-];
 
 /** What the buyer submitted, kept so it can be shown above the results. */
 type SubmittedRequest = {
@@ -54,7 +51,17 @@ type SubmittedRequest = {
   countries?: string[];
 };
 
+/** One BOM line the buyer has put in the cart, from one supplier. */
+type CartLine = { supplierId: string; supplierName: string; lineItemIndex: number; item: string; qty: number };
+
 const MAX_FILE_BYTES = 200 * 1024; // 200 KB is plenty for a CSV/TXT BOM (Excel files have their own 5 MB limit)
+
+// A total more than this many times the cheapest option is flagged as a likely data-entry or unit error.
+const OUTLIER_MULTIPLE = 5;
+
+// Stages where a supplier is still working on an RFQ. While any RFQ is in one of these,
+// the page keeps checking for updates (suppliers can take hours or days to reply).
+const OPEN_STAGES: RfqStage[] = ["sent", "confirmed", "paid", "shipped"];
 
 // Registered suppliers: a full sentence with quantity and date works well.
 function buildRegisteredExample() {
@@ -74,12 +81,23 @@ function buildExamplePrompt(searchMode: string) {
 const isExampleText = (t: string) =>
   t.trim() === "" || t === WEB_EXAMPLE || t.startsWith("We need 50 units of SanDisk");
 
+/** Web results are scraped, so only let normal web links through (blocks javascript: and similar). */
+function safeHref(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Link for a supplier found on the web: always the product page the result came from. */
 function webRfqHref(
   _item: { item: string; quantity: number },
   q: { supplierName: string; contactEmail?: string; sourceUrl?: string }
 ): string {
-  return q.sourceUrl ?? "#";
+  return safeHref(q.sourceUrl) ?? "#";
 }
 // mailto: links must not open in a new tab (that leaves an empty tab behind).
 function externalLinkProps(href: string) {
@@ -105,18 +123,22 @@ const STATUS_STYLES: Record<string, string> = {
   failed: "bg-red-100 text-red-700",
 };
 
-/** "awaiting_approval" -> "Awaiting approval" (display only) */
+/** "rfq_sent" -> "Rfq sent" (display only) */
 function statusLabel(status: string): string {
+  if (status === "rfq_sent") return "RFQs sent";
   const s = status.replace(/_/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 // Date-only strings ("2026-10-12") are parsed as UTC by `new Date()`, which can show the
 // previous day in some timezones. Parse them as local dates instead.
+// Shown as "27 Dec 2026" so day and month can't be confused (12/27 vs 27/12).
 function formatDate(value: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString();
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
 const RISK_STALE_AFTER_HOURS = 72;
@@ -227,7 +249,7 @@ function NewProcurementInner() {
 
   const buyerCountry = buyer?.country?.trim() || "";
 
-  // Guest trial: one free search per search type. Guests can't approve or order.
+  // Guest trial: one free search per search type. Guests can't request quotes or pay.
   const isGuest = !!buyer?.isGuest;
   const usedScopes = buyer?.guestUsedScopes ?? [];
   const scopeUsed = isGuest && usedScopes.includes(scope);
@@ -278,9 +300,28 @@ function NewProcurementInner() {
   // Suppliers whose page the buyer has opened (keyed by supplierId, so reordering is safe)
   const [viewed, setViewed] = useState<Set<string>>(new Set());
 
-  // Plan the buyer approved in this session (0 = recommended, n = alternativePlans[n - 1]).
-  // After a reload this is null and rows fall back to matching the RFQ results by supplier.
-  const [approvedPlan, setApprovedPlan] = useState<number | null>(null);
+  // Cart: held in page state for now (no backend yet), keyed by supplier + BOM line.
+  const [cart, setCart] = useState<Record<string, CartLine>>({});
+  const cartKey = (supplierId: string, i: number) => `${supplierId}:${i}`;
+
+  // Adds only. Other suppliers for the same product are never touched.
+  function addToCart(q: QuoteScore, i: number, item: string, qty: number) {
+    if (!q.supplierId) return;
+    const supplierId = q.supplierId;
+    setCart((c) => ({
+      ...c,
+      [cartKey(supplierId, i)]: { supplierId, supplierName: q.supplierName, lineItemIndex: i, item, qty },
+    }));
+  }
+  function removeFromCart(key: string) {
+    setCart(({ [key]: _gone, ...rest }) => rest);
+  }
+
+  // A different task starts with a clean "viewed" list and an empty cart.
+  useEffect(() => {
+    setViewed(new Set());
+    setCart({});
+  }, [activeTaskId]);
 
   // Display currency (buyer's choice, remembered in the browser) + live exchange rates
   const { data: fx } = useFxRates();
@@ -289,7 +330,6 @@ function NewProcurementInner() {
   const create = useMutation({
     mutationFn: createProcurementTask,
     onSuccess: () => {
-      setApprovedPlan(null);
       setViewed(new Set());
       setText("");
       setAttachedFile(null);
@@ -307,62 +347,39 @@ function NewProcurementInner() {
     enabled: !!activeTaskId,
     refetchInterval: (query) => {
       if (query.state.status === "error") return false; // don't poll forever on failures
-      const status = query.state.data?.state.status;
-      return status === "done" || status === "failed" || status === "rfq_sent" ? false : 2000;
+      const s = query.state.data?.state;
+      if (!s) return 2000;
+      if (s.status === "failed") return false;
+      // Suppliers can take hours or days to reply, so poll slowly while any RFQ is still open.
+      const anyOpen = (s.rfqResults ?? []).some(
+        (r) => r.status !== "failed" && OPEN_STAGES.includes(r.stage ?? "sent")
+      );
+      if (anyOpen) return 10_000;
+      return s.status === "done" || s.status === "rfq_sent" ? false : 2000;
     },
   });
 
-  // NOTE: accepts an optional selectedPlanIndex so per-row "Approve & Order"
-  // can target the exact plan that matches that row's supplier, instead of
-  // always approving the recommended plan.
-  //
-  // ⚠️ VERIFY: this assumes selectedPlanIndex 1 → alternativePlans[0],
-  // 2 → alternativePlans[1], etc. (a 1-based offset, since 0/undefined means
-  // "recommended"). Confirm this matches your backend's /approve handler
-  // before relying on it for a real purchase — if your backend instead treats
-  // selectedPlanIndex as a direct array index into alternativePlans, every
-  // non-recommended approval here would target the wrong plan.
-  const approve = useMutation({
-    mutationFn: ({ plan }: { plan?: number; source: string }) =>
-      approveProcurementTask(activeTaskId as string, plan, displayCurrency),
+  // Ask one supplier for a quote on one BOM line. An RFQ is not binding: nothing is
+  // ordered until the supplier confirms and the buyer pays.
+  const sendRfq = useMutation({
+    mutationFn: (input: { lineItemIndex: number; supplierId: string; offerItem?: string; unitPrice: number }) =>
+      requestQuoteFromSupplier(activeTaskId as string, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["procurement", activeTaskId] }),
   });
 
-  // Which exact button was clicked? e.g. "recommended", "alt-0", "row-0-2".
-  // null = nothing in flight. Each button compares against its own key, so only the
-  // clicked one shows "Approving…" even when several buttons approve the same plan.
-  const approvingSource: string | null = approve.isPending
-    ? (approve.variables?.source ?? null)
-    : null;
-
-  const [rejecting, setRejecting] = useState(false);
-  const [rejectCategory, setRejectCategory] = useState<RejectCategory>("price");
-  const [rejectNote, setRejectNote] = useState("");
-
-  const reject = useMutation({
-    mutationFn: () =>
-      rejectProcurementTask(activeTaskId as string, {
-        category: rejectCategory,
-        note: rejectNote.trim(),
-      }),
-    onSuccess: () => {
-      setRejecting(false);
-      setRejectNote("");
-      qc.invalidateQueries({ queryKey: ["procurement", activeTaskId] });
-    },
+  const cancel = useMutation({
+    mutationFn: (rfqId: string) => cancelRfq(activeTaskId as string, rfqId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["procurement", activeTaskId] }),
   });
 
-  // Blocks a second approval while one is in flight, without greying out the other buttons.
-  // Guests can never approve (the server blocks it too).
-  function startApprove(plan: number | undefined, source: string) {
-    if (approve.isPending || isGuest) return;
-    // Remember the choice right away: the backend flips the status to "purchasing" while
-    // the request is still running, and polling would otherwise render every row as
-    // "Not selected" until the request finishes.
-    const previous = approvedPlan;
-    setApprovedPlan(plan ?? 0);
-    approve.mutate({ plan, source }, { onError: () => setApprovedPlan(previous) });
-  }
+  // Payment happens per supplier, for the amount the supplier confirmed.
+  // The server marks it paid when the payment provider confirms; polling then picks it up.
+  const pay = useMutation({
+    mutationFn: (rfqId: string) => startRfqPayment(activeTaskId as string, rfqId),
+    onSuccess: ({ paymentUrl }) => {
+      if (/^https?:\/\//i.test(paymentUrl)) window.location.href = paymentUrl;
+    },
+  });
 
   async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.target;
@@ -471,7 +488,6 @@ function NewProcurementInner() {
     setText("");
     setAttachedFile(null);
     setSubmitted(null);
-    setApprovedPlan(null);
     setViewed(new Set());
     router.replace(pathname, { scroll: false });
   }
@@ -506,7 +522,8 @@ function NewProcurementInner() {
     return converted === null ? null : formatMoney(converted, displayCurrency);
   }
 
-  /** "1 USD = 96.379 INR" style rate note, or null if the currencies match or a rate is missing. */
+  /** "1 USD = 96.379 INR" style rate note, or null if the currencies match or a rate is missing.
+   *  Shown as a tooltip on the total cell (not inline) so it can't wrap awkwardly. */
   function rateLine(q: QuoteScore): string | null {
     if (displayCurrency === q.currency) return null;
     let rate: number | null = null;
@@ -540,9 +557,15 @@ function NewProcurementInner() {
     return byCountry?.[country] ?? null;
   };
 
-  // Once approved, the task leaves "awaiting_approval" and per-row actions are no longer valid.
-  const isLocked = !!state && ["purchasing", "rfq_sent", "done"].includes(state.status);
   const isProcessing = !!state && ["extracting", "sourcing", "comparing"].includes(state.status);
+
+  /** Is this offer the one the system recommends for this BOM line? */
+  const isRecommendedOffer = (itemName: string, q: QuoteScore): boolean =>
+    !!state?.recommendedPlan?.legs.some(
+      (l) =>
+        (l.supplierId ?? l.supplierName) === (q.supplierId ?? q.supplierName) &&
+        l.lineItems.some((li) => li.item === itemName)
+    );
 
   // Chokepoints on this request's lanes, so the news shown is about THESE routes.
   const riskByCountry = state?.riskAssessment as Record<string, RiskAssessment> | null | undefined;
@@ -555,6 +578,12 @@ function NewProcurementInner() {
   // Lane-specific news shows inside the results when the risk check found chokepoints.
   // Otherwise the general news feed at the bottom of the page is shown instead.
   const showLaneNews = state?.riskCheckStatus === "ok" && riskChokepointNames.length > 0;
+
+  const rfqActionError =
+    (sendRfq.isError && (sendRfq.error as Error).message) ||
+    (cancel.isError && (cancel.error as Error).message) ||
+    (pay.isError && (pay.error as Error).message) ||
+    null;
 
   // The request box. Shown under the heading before a request, and pinned to the bottom once results are showing.
   const composer = (
@@ -620,8 +649,8 @@ function NewProcurementInner() {
         <div className={`mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EA580C]/30 bg-[#EA580C]/10 px-4 py-2.5 text-xs text-neutral-800 ${activeTaskId ? "mx-6 mt-4 shrink-0" : ""}`}>
           <span>
             {allUsed
-              ? "You've used all your free searches. Create a free account to keep going and place orders."
-              : `Free trial: one search per type (registered, registered + web, web only). ${usedScopes.length} of 3 used. Sign up to run more and approve orders.`}
+              ? "You've used all your free searches. Create a free account to keep going and request quotes."
+              : `Free trial: one search per type (registered, registered + web, web only). ${usedScopes.length} of 3 used. Sign up to run more and request quotes.`}
           </span>
           <Link href="/procurement/register" className="font-medium text-[#EA580C] hover:underline">
             Create free account
@@ -763,88 +792,25 @@ function NewProcurementInner() {
             </CollapsibleNews>
           )}
 
-          {/* Consolidated view — the recommended plan, plus other viable combinations */}
+          {/* The system's recommendation. Read-only: the buyer adds suppliers to the cart or sends
+              an RFQ from the supplier table below. */}
           {state?.recommendedPlan && (
             <div className="fade-up space-y-3">
               <h3 className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                Recommended plan
+                Recommended by the system
               </h3>
+              <p className="text-[11px] text-neutral-500">
+                Based on price, lead time and delivery cost. This is a suggestion: add suppliers to your cart or send an RFQ from the supplier table below.
+              </p>
               <PlanCard plan={state.recommendedPlan} show={money} highlight />
 
-              {state.status === "awaiting_approval" && isGuest && (
+              {isGuest && (
                 <Link
                   href="/procurement/register"
                   className="inline-block rounded-md bg-[#EA580C] px-4 py-2 text-xs font-medium text-white hover:bg-[#EA580C]/90"
                 >
-                  Sign up to approve this plan
+                  Sign up to request quotes
                 </Link>
-              )}
-
-              {state.status === "awaiting_approval" && !isGuest && (
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => startApprove(undefined, "recommended")}
-                      disabled={approvingSource === "recommended" || reject.isPending}
-                      className="rounded-md bg-[#EA580C] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#EA580C]/90 disabled:opacity-40"
-                    >
-                      {approvingSource === "recommended" ? "Approving…" : "Approve this plan"}
-                    </button>
-                    <button
-                      onClick={() => setRejecting((r) => !r)}
-                      disabled={approve.isPending || reject.isPending}
-                      className="rounded-md border border-neutral-300 px-4 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-40"
-                    >
-                      Reject
-                    </button>
-                    {approve.isError && (
-                      <span className="text-xs text-red-600">{(approve.error as Error).message}</span>
-                    )}
-                  </div>
-
-                  {rejecting && (
-                    <div className="space-y-2.5 rounded-lg border border-neutral-200 bg-neutral-50 p-3.5">
-                      <p className="text-xs font-medium text-neutral-800">Why are you rejecting this plan?</p>
-                      <SelectField
-                        label="Reason"
-                        value={rejectCategory}
-                        onChange={(v) => setRejectCategory(v as RejectCategory)}
-                      >
-                        {REJECT_REASONS.map((r) => (
-                          <option key={r.value} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </SelectField>
-                      <input
-                        value={rejectNote}
-                        onChange={(e) => setRejectNote(e.target.value)}
-                        placeholder="Add a note (optional)"
-                        aria-label="Rejection note"
-                        className="h-8 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-900 outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-[#EA580C]/20"
-                      />
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => reject.mutate()}
-                          disabled={reject.isPending}
-                          className="rounded-md bg-red-600 px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-red-700 disabled:opacity-40"
-                        >
-                          {reject.isPending ? "Rejecting…" : "Confirm reject"}
-                        </button>
-                        <button
-                          onClick={() => setRejecting(false)}
-                          disabled={reject.isPending}
-                          className="text-[11px] font-medium text-neutral-500 hover:text-neutral-800"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                      {reject.isError && (
-                        <p className="text-xs text-red-600">{(reject.error as Error).message}</p>
-                      )}
-                    </div>
-                  )}
-                </div>
               )}
 
               {state.alternativePlans && state.alternativePlans.length > 0 && (
@@ -855,21 +821,37 @@ function NewProcurementInner() {
                   </summary>
                   <div className="space-y-2 border-t border-neutral-100 p-3">
                     {state.alternativePlans.map((plan, i) => (
-                      <PlanCard
-                        key={i}
-                        plan={plan}
-                        show={money}
-                        onApprove={
-                          state.status === "awaiting_approval" && !isGuest
-                            ? () => startApprove(i + 1, `alt-${i}`)
-                            : undefined
-                        }
-                        approving={approvingSource === `alt-${i}`}
-                      />
+                      <PlanCard key={i} plan={plan} show={money} />
                     ))}
                   </div>
                 </details>
               )}
+            </div>
+          )}
+
+          {/* Per-supplier progress: RFQ sent / order placed, confirmed, paid, shipped */}
+          {state?.rfqResults && state.rfqResults.length > 0 && (
+            <div className="fade-up space-y-2">
+              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                Your orders &amp; quotes
+              </h3>
+              {state.rfqResults.map((r, idx) => (
+                <SupplierProgress
+                  key={`${r.rfqId ?? r.supplierId}-${idx}`}
+                  r={r}
+                  onPay={() => r.rfqId && pay.mutate(r.rfqId)}
+                  paying={pay.isPending && pay.variables === r.rfqId}
+                  onCancel={() => r.rfqId && cancel.mutate(r.rfqId)}
+                  cancelling={cancel.isPending && cancel.variables === r.rfqId}
+                />
+              ))}
+
+              <p className="text-[11px] text-neutral-500">
+                {state.rfqResults.every((r) => r.orderType === "catalog")
+                  ? "Nothing is final until you pay."
+                  : "No order is final until the supplier confirms and you pay."}
+              </p>
+              <RfqQuoteStatus taskId={activeTaskId} results={state.rfqResults} />
             </div>
           )}
 
@@ -887,6 +869,12 @@ function NewProcurementInner() {
               </div>
             )}
 
+          {rfqActionError && (
+            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+              {rfqActionError}
+            </div>
+          )}
+
           {/* Per-item view — each line item's top matching suppliers */}
           {state?.lineItemQuotes && state.lineItemQuotes.length > 0 && (
             <div className="fade-up space-y-4">
@@ -897,6 +885,8 @@ function NewProcurementInner() {
                 // Web results only exist when the buyer searched the web ("Registered + web" or "Web only").
                 const searchMode = state.request?.sourceMode;
                 const webEnabled = searchMode === "web" || searchMode === "both";
+                // CHECK: if real catalog items are ever tagged source "catalog", change this to `q.source === "web"`
+                // or they will land in the web table.
                 const isWebQuote = (q: QuoteScore) => !!q.source && q.source !== "registered";
 
                 const registeredQuotes = liq.topQuotes.filter((q) => !isWebQuote(q));
@@ -920,6 +910,12 @@ function NewProcurementInner() {
                 // Web quotes have an assumed lead time, so only registered quotes trigger this warning.
                 const noneOnTime =
                   registeredQuotes.length > 0 && registeredQuotes.every((q) => q.meetsDeadline === false);
+
+                // Cheapest registered total for this item, used to flag unusually expensive quotes.
+                const registeredTotals = registeredQuotes
+                  .map((q) => q.totalCost)
+                  .filter((t): t is number => t !== null);
+                const cheapestTotal = registeredTotals.length ? Math.min(...registeredTotals) : null;
 
                 return (
                   <div key={i} className="space-y-2">
@@ -955,56 +951,55 @@ function NewProcurementInner() {
                             <table className="w-full text-xs">
                               <thead className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
                                 <tr>
-                                  <th className="px-4 py-3 text-left">Supplier</th>
-                                  <th className="px-4 py-3 text-right">Unit price</th>
-                                  <th className="px-4 py-3 text-center">Lead time</th>
-                                  <th className="px-4 py-3 text-right">Estimated total</th>
-                                  <th className="px-4 py-3 text-left">AI sourcing notes</th>
-                                  <th className="px-4 py-3 text-left">Compliance</th>
-                                  <th className="px-4 py-3 text-right">Action</th>
+                                  <th scope="col" className="px-4 py-3 text-left">Supplier</th>
+                                  <th scope="col" className="px-4 py-3 text-right">Unit price</th>
+                                  <th scope="col" className="px-4 py-3 text-center">Lead time</th>
+                                  <th scope="col" className="px-4 py-3 text-right">Estimated total</th>
+                                  <th scope="col" className="px-4 py-3 text-left">AI sourcing notes</th>
+                                  <th scope="col" className="px-4 py-3 text-left">Compliance</th>
+                                  <th scope="col" className="px-4 py-3 text-right">Action</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-neutral-200">
                                 {registeredQuotes.map((q: QuoteScore, j: number) => {
                                   const rowKey = `${i}-${q.supplierId ?? q.supplierName}-${j}`;
-                                  const isWeb = !!q.source && q.source !== "registered";
-                                  const href = isWeb
-                                    ? q.sourceUrl
-                                    : q.supplierId
-                                      ? `/suppliers/${q.supplierId}`
-                                      : undefined;
+                                  const href = q.supplierId ? `/suppliers/${q.supplierId}` : undefined;
                                   const isViewed = !!q.supplierId && viewed.has(q.supplierId);
 
                                   // Reuses the real risk data already fetched for this task —
                                   // matched by the supplier's country, not a separate per-row risk system.
                                   const rowRisk = riskFor(q.supplierCountry);
 
-                                  const approvalTarget = findApprovalTarget(
-                                    liq.lineItem.item,
-                                    q,
-                                    state.recommendedPlan,
-                                    state.alternativePlans
+                                  // More than OUTLIER_MULTIPLE x the cheapest option is almost always a
+                                  // data-entry or unit error, so flag it.
+                                  const isOutlier =
+                                    cheapestTotal !== null &&
+                                    registeredTotals.length > 1 &&
+                                    q.totalCost !== null &&
+                                    q.totalCost > cheapestTotal * OUTLIER_MULTIPLE;
+
+                                  const isRecommended = isRecommendedOffer(liq.lineItem.item, q);
+
+                                  // The RFQ already sent to this supplier for this BOM line, if any.
+                                  const rfq = state.rfqResults?.find(
+                                    (r) =>
+                                      r.supplierId === q.supplierId &&
+                                      (r.lineItemIndexes ?? [i]).includes(i)
                                   );
+                                  const rfqActive = !!rfq && rfq.status !== "failed";
+                                  const canRequest =
+                                    !isGuest &&
+                                    !!q.supplierId &&
+                                    !isProcessing &&
+                                    state.status !== "failed" &&
+                                    !rfqActive;
+                                  const isSendingThis =
+                                    sendRfq.isPending &&
+                                    sendRfq.variables?.lineItemIndex === i &&
+                                    sendRfq.variables?.supplierId === q.supplierId;
 
-                                  // Plan number this row's button approves:
-                                  // 0 = recommended, n = alternativePlans[n - 1].
-                                  const planNumber =
-                                    approvalTarget && !isWeb
-                                      ? approvalTarget.kind === "recommended"
-                                        ? 0
-                                        : approvalTarget.index + 1
-                                      : null;
-
-                                  // Is this the exact quote that was approved? Once the order is placed, the approved plan
-                                  // becomes state.recommendedPlan (humanApproval.ts swaps it in), so plan 0 is the approved one.
-                                  // While the order is still being placed, trust the click made in this session.
-                                  const isApprovedRow =
-                                    planNumber !== null &&
-                                    (state.status === "purchasing" && approvedPlan !== null
-                                      ? planNumber === approvedPlan
-                                      : planNumber === 0);
-
-                                  // Small grey line under the total: tax, shipping, and the rate used.
+                                  // Small grey line under the total: tax and shipping.
+                                  // The exchange rate is a tooltip on the cell (see rateLine), not inline text.
                                   const detailParts: string[] = [];
                                   if (q.pricing) {
                                     if (q.pricing.converted.taxAmount > 0) {
@@ -1019,8 +1014,6 @@ function NewProcurementInner() {
                                           ? "shipping not quoted"
                                           : "free shipping"
                                     );
-                                    const rl = rateLine(q);
-                                    if (rl) detailParts.push(rl);
                                   }
                                   const approx = unitApprox(q);
 
@@ -1053,22 +1046,26 @@ function NewProcurementInner() {
                                         )}
 
                                         {/* The listing the supplier actually offered */}
-                                        {(q as QuoteScore & { offerItem?: string }).offerItem && (
+                                        {q.offerItem && (
                                           <div className="mt-0.5 text-[11px] font-normal text-neutral-500">
-                                            {(q as QuoteScore & { offerItem?: string }).offerItem}
+                                            {q.offerItem}
                                           </div>
                                         )}
 
                                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                          {isWeb ? (
-                                            <span
-                                              title={`Found on the web. Extraction confidence ${Math.round((q.confidence ?? 0) * 100)}%. Prices are indicative until the supplier confirms.`}
-                                              className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
-                                            >
-                                              Found on web · unverified
+                                          <SupplierBadge quote={q} />
+                                          {isRecommended && (
+                                            <span className="inline-flex rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-700">
+                                              Recommended
                                             </span>
-                                          ) : (
-                                            <SupplierBadge quote={q} />
+                                          )}
+                                          {isOutlier && (
+                                            <span
+                                              title={`This total is more than ${OUTLIER_MULTIPLE}x the cheapest option. Check the price with the supplier before requesting a quote.`}
+                                              className="inline-flex rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700"
+                                            >
+                                              Price looks unusual
+                                            </span>
                                           )}
                                           {/* Only elevated/critical routes are flagged, so problems stand out */}
                                           {isFlagged(rowRisk) && rowRisk && (
@@ -1103,10 +1100,11 @@ function NewProcurementInner() {
                                         )}
                                       </td>
 
-                                      {/* Unit price: always the supplier's own price, plus an approximation */}
-                                      <td className="px-4 py-3 text-right font-mono text-xs text-neutral-700">
+                                      {/* Unit price: always the supplier's own price, plus an approximation.
+                                          No-wrap and a minimum width so "$50.00 ≈ ₹4,627.53" never stacks over three lines. */}
+                                      <td className="min-w-[110px] whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-neutral-700">
                                         <div>{formatMoney(q.unitPrice, q.currency)}</div>
-                                        {approx && <div className="text-[10px] text-neutral-400">≈ {approx}</div>}
+                                        {approx && <div className="text-[11px] text-neutral-400">≈ {approx}</div>}
                                       </td>
 
                                       {/* Lead time, judged against the deadline when the backend provides it */}
@@ -1129,8 +1127,12 @@ function NewProcurementInner() {
                                         )}
                                       </td>
 
-                                      {/* Estimated total, in the display currency ("—" if it couldn't be priced) */}
-                                      <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-neutral-900">
+                                      {/* Estimated total, in the display currency ("—" if it couldn't be priced).
+                                          The exchange rate is available on hover. */}
+                                      <td
+                                        title={rateLine(q) ?? undefined}
+                                        className="px-4 py-3 text-right font-mono text-xs font-semibold text-neutral-900"
+                                      >
                                         <div>{quoteAmount(q, "total")}</div>
                                         {detailParts.length > 0 && (
                                           <div className="text-[10px] font-normal text-neutral-400">
@@ -1152,94 +1154,48 @@ function NewProcurementInner() {
 
                                       {/* Compliance / supplier trust */}
                                       <td className="px-4 py-3">
-                                        <SupplierTrustCell supplierId={q.supplierId} isWeb={isWeb} />
+                                        <SupplierTrustCell supplierId={q.supplierId} isWeb={false} />
                                       </td>
 
-                                      {/* Action: approve the exact plan that uses this supplier for
-                                          this item (when one exists), otherwise trigger an RFQ.
-                                          Guests only see a sign-up link for registered suppliers. */}
+                                      {/* Action: guests are sent to sign up. Everyone else can add to cart,
+                                          and sees either the RFQ stage or a "Send RFQ" button. */}
                                       <td className="px-4 py-3 text-right">
                                         <div className="flex flex-col items-end gap-1.5">
-                                          {isGuest && !isWeb ? (
+                                          {isGuest ? (
                                             <Link
                                               href="/procurement/register"
                                               className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
                                             >
                                               Sign up to order
                                             </Link>
-                                          ) : isWeb ? (
-                                            <a
-                                              href={webRfqHref(liq.lineItem, q)}
-                                              {...externalLinkProps(webRfqHref(liq.lineItem, q))}
-                                              className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
-                                            >
-                                              Open supplier site
-                                            </a>
-                                          ) : planNumber !== null && state.status === "awaiting_approval" ? (
-                                            <button
-                                              onClick={() =>
-                                                startApprove(
-                                                  planNumber === 0 ? undefined : planNumber,
-                                                  `row-${i}-${j}`
-                                                )
-                                              }
-                                              disabled={approvingSource === `row-${i}-${j}`}
-                                              className="whitespace-nowrap rounded-md bg-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#EA580C]/90 disabled:opacity-40"
-                                            >
-                                              {approvingSource === `row-${i}-${j}` ? "Approving…" : "Approve & Order"}
-                                            </button>
-                                          ) : isLocked ? (
-                                            isApprovedRow ? (
-                                              state.status === "purchasing" || approve.isPending ? (
-                                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-[#EA580C]/10 px-3 py-1.5 text-[11px] font-medium text-[#EA580C]">
-                                                  Placing order…
-                                                </span>
-                                              ) : (
-                                                <>
-                                                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-green-100 px-3 py-1.5 text-[11px] font-medium text-green-700">
-                                                    <Check size={12} strokeWidth={3} />
-                                                    Approved
-                                                  </span>
-                                                  <a
-                                                    href={buildRfqMailHref(liq.lineItem, q)}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
-                                                  >
-                                                    Trigger Auto-RFQ
-                                                  </a>
-                                                </>
-                                              )
-                                            ) : (
-                                              <button
-                                                onClick={() =>
-                                                  startApprove(
-                                                    planNumber === 0 ? undefined : (planNumber ?? undefined),
-                                                    `row-${i}-${j}`
-                                                  )
-                                                }
-                                                disabled={
-                                                  planNumber === null || approvingSource === `row-${i}-${j}`
-                                                }
-                                                title={
-                                                  planNumber === null
-                                                    ? "This quote isn't part of any fulfilment plan"
-                                                    : undefined
-                                                }
-                                                className="whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10 disabled:opacity-40"
-                                              >
-                                                {approvingSource === `row-${i}-${j}` ? "Selecting…" : "Select"}
-                                              </button>
-                                            )
                                           ) : (
-                                            <a
-                                              href={buildRfqMailHref(liq.lineItem, q)}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              className="inline-block whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10"
-                                            >
-                                              Trigger Auto-RFQ
-                                            </a>
+                                            <>
+                                              <button
+                                                onClick={() => addToCart(q, i, liq.lineItem.item, liq.lineItem.quantity)}
+                                                className="whitespace-nowrap rounded-md bg-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#EA580C]/90"
+                                              >
+                                                {q.supplierId && cart[cartKey(q.supplierId, i)] ? "In cart ✓" : "Add to cart"}
+                                              </button>
+
+                                              {rfqActive && rfq ? (
+                                                <StageChip stage={rfq.stage ?? "sent"} />
+                                              ) : canRequest ? (
+                                                <button
+                                                  onClick={() =>
+                                                    sendRfq.mutate({
+                                                      lineItemIndex: i,
+                                                      supplierId: q.supplierId as string,
+                                                      offerItem: q.offerItem,
+                                                      unitPrice: q.unitPrice,
+                                                    })
+                                                  }
+                                                  disabled={sendRfq.isPending}
+                                                  className="whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10 disabled:opacity-40"
+                                                >
+                                                  {isSendingThis ? "Sending…" : rfq?.status === "failed" ? "Retry RFQ" : "Send RFQ"}
+                                                </button>
+                                              ) : null}
+                                            </>
                                           )}
                                           {href && (
                                             <a
@@ -1252,7 +1208,7 @@ function NewProcurementInner() {
                                               }
                                               className="text-[10px] font-medium text-neutral-400 hover:text-neutral-700"
                                             >
-                                              {isWeb ? "View source" : isViewed ? "Viewed" : "View supplier"}
+                                              {isViewed ? "Viewed" : "View supplier"}
                                             </a>
                                           )}
                                         </div>
@@ -1277,10 +1233,10 @@ function NewProcurementInner() {
                             <table className="w-full text-xs">
                               <thead className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
                                 <tr>
-                                  <th className="px-4 py-3 text-left">Supplier</th>
-                                  <th className="px-4 py-3 text-left">Product</th>
-                                  <th className="px-4 py-3 text-right">Price</th>
-                                  <th className="px-4 py-3 text-right">Action</th>
+                                  <th scope="col" className="px-4 py-3 text-left">Supplier</th>
+                                  <th scope="col" className="px-4 py-3 text-left">Product</th>
+                                  <th scope="col" className="px-4 py-3 text-right">Price</th>
+                                  <th scope="col" className="px-4 py-3 text-right">Action</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-neutral-200">
@@ -1288,6 +1244,7 @@ function NewProcurementInner() {
                                   const approx = unitApprox(q);
                                   const outOfStock = !!q.flags?.includes("out_of_stock");
                                   const flagged = (q.flags ?? []).some((f) => f !== "out_of_stock");
+                                  const sourceHref = safeHref(q.sourceUrl);
 
                                   return (
                                     <tr
@@ -1295,9 +1252,9 @@ function NewProcurementInner() {
                                       className={`hover:bg-slate-50 ${outOfStock ? "opacity-70" : ""}`}
                                     >
                                       <td className="px-4 py-3 font-medium">
-                                        {q.sourceUrl ? (
+                                        {sourceHref ? (
                                           <a
-                                            href={q.sourceUrl}
+                                            href={sourceHref}
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             className="text-[#EA580C] hover:underline"
@@ -1334,10 +1291,10 @@ function NewProcurementInner() {
                                         )}
                                       </td>
 
-                                      <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-neutral-900">
+                                      <td className="min-w-[110px] whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold text-neutral-900">
                                         <div>{formatMoney(q.unitPrice, q.currency)}</div>
                                         {approx && (
-                                          <div className="text-[10px] font-normal text-neutral-400">≈ {approx}</div>
+                                          <div className="text-[11px] font-normal text-neutral-400">≈ {approx}</div>
                                         )}
                                       </td>
                                       <td className="px-4 py-3 text-right">
@@ -1372,7 +1329,7 @@ function NewProcurementInner() {
                                 >
                                   <div className="min-w-0">
                                     <a
-                                      href={l.sourceUrl}
+                                      href={safeHref(l.sourceUrl) ?? "#"}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="font-medium text-[#EA580C] hover:underline"
@@ -1402,28 +1359,31 @@ function NewProcurementInner() {
             </div>
           )}
 
-          {isLocked && approve.isError && (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-              {(approve.error as Error).message}
-            </div>
-          )}
-
-          {state?.status === "rfq_sent" && state.rfqResults && state.rfqResults.length > 0 && (
-            <div className="space-y-1 rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-800">
-              <p className="font-medium">
-                RFQ sent to {state.rfqResults.map((r) => r.supplierName).join(", ")}. Waiting for supplier
-                replies. No order is final until a supplier confirms.
-              </p>
-              <RfqQuoteStatus taskId={activeTaskId} results={state.rfqResults} />
-            </div>
-          )}
-
           {state?.status === "failed" && (
             <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">
               {state.failureReason ?? "This request couldn't be completed."}
             </div>
           )}
         </div>
+        </div>
+      )}
+
+      {/* Cart bar: items the buyer has added, with a remove button on each. Checkout comes later. */}
+      {activeTaskId && Object.keys(cart).length > 0 && (
+        <div className="shrink-0 px-6 pt-2">
+          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-lg border border-[#EA580C]/30 bg-[#EA580C]/10 px-4 py-2 text-xs">
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(cart).map(([key, l]) => (
+                <span key={key} className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] text-neutral-800">
+                  {l.supplierName} · {l.item} × {l.qty}
+                  <button onClick={() => removeFromCart(key)} aria-label="Remove" className="text-neutral-400 hover:text-neutral-800">×</button>
+                </span>
+              ))}
+            </div>
+            <button disabled title="Checkout is coming soon" className="rounded-md bg-neutral-300 px-3 py-1.5 text-[11px] font-medium text-white">
+              Checkout ({Object.keys(cart).length})
+            </button>
+          </div>
         </div>
       )}
 
@@ -1503,28 +1463,32 @@ function CollapsibleNews({
   );
 }
 
+/** Lead time and delivery cost of one supplier in a plan. Lead time is the slowest item. */
+function legStats(leg: FulfillmentLeg) {
+  return {
+    leadTime: Math.max(0, ...leg.quotes.map((q) => q.leadTimeDays)),
+    shipping: leg.quotes.reduce((s, q) => s + (q.pricing?.converted.shipping ?? 0), 0),
+  };
+}
+
+/** Read-only summary of a plan. The system recommends; the buyer decides. */
 function PlanCard({
   plan,
   show,
   highlight,
-  onApprove,
-  approving,
 }: {
   plan: FulfillmentPlan;
   /** Formats an amount (in the given source currency) in the buyer's display currency. */
   show: (amount: number, from: string) => string;
   highlight?: boolean;
-  /** When provided, shows an "Approve this plan" button for an alternative plan. */
-  onApprove?: () => void;
-  /** True only while THIS plan is the one being approved (drives the "Approving…" label). */
-  approving?: boolean;
 }) {
   const title =
     plan.type === "partial"
       ? "Partial fulfilment"
       : plan.legs.length === 1
-        ? "Single Supplier"
+        ? "Single supplier"
         : `Split across ${plan.legs.length} suppliers`;
+  const slowest = Math.max(0, ...plan.legs.map((l) => legStats(l).leadTime));
 
   return (
     <div
@@ -1532,36 +1496,215 @@ function PlanCard({
         highlight ? "border-green-200 bg-green-50" : "border-neutral-200 bg-white"
       }`}
     >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-neutral-900">{title}</span>
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2 text-xs font-semibold text-neutral-900">
+          {title}
+          {highlight && (
+            <span className="rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-700">
+              Recommended
+            </span>
+          )}
+        </span>
         <span className="text-xs font-semibold text-neutral-900">
           {show(plan.totalCost, BUYER_CURRENCY)}
         </span>
       </div>
       <p className="mt-1 text-xs text-neutral-500">{plan.rationale}</p>
-      <div className="mt-2 space-y-1">
-        {plan.legs.map((leg, i) => (
-          <div key={i} className="flex items-center justify-between text-xs text-neutral-600">
-            <span>
-              {leg.supplierName} — {leg.lineItems.map((li) => li.item).join(", ")}
-            </span>
-            <span>{show(leg.legCost, BUYER_CURRENCY)}</span>
-          </div>
-        ))}
+      {slowest > 0 && (
+        <p className="mt-1 text-[11px] text-neutral-500">
+          Everything arrives within {slowest} days. The slowest supplier sets the date.
+        </p>
+      )}
+
+      <div className="mt-2 space-y-2">
+        {plan.legs.map((leg, i) => {
+          const { leadTime, shipping } = legStats(leg);
+          return (
+            <div key={i} className="text-xs text-neutral-600">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-neutral-800">{leg.supplierName}</span>
+                <span>{show(leg.legCost, BUYER_CURRENCY)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-[11px] text-neutral-500">
+                <span>{leg.lineItems.map((li) => li.item).join(", ")}</span>
+                <span className="shrink-0">
+                  {leadTime > 0 ? `${leadTime} days` : ""}
+                  {shipping > 0 ? ` · ${show(shipping, BUYER_CURRENCY)} shipping` : ""}
+                </span>
+              </div>
+            </div>
+          );
+        })}
       </div>
+
       {plan.unmatchedItems.length > 0 && (
         <p className="mt-2 text-xs text-amber-700">
           No registered supplier found for: {plan.unmatchedItems.map((li) => li.item).join(", ")}
         </p>
       )}
-      {onApprove && (
-        <button
-          onClick={onApprove}
-          disabled={approving}
-          className="mt-3 rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10 disabled:opacity-40"
-        >
-          {approving ? "Approving…" : "Approve this plan instead"}
-        </button>
+    </div>
+  );
+}
+
+const STAGE_STYLE: Record<RfqStage, { label: string; cls: string }> = {
+  sent: { label: "RFQ sent", cls: "bg-neutral-100 text-neutral-600" },
+  confirmed: { label: "Supplier confirmed", cls: "bg-blue-100 text-blue-700" },
+  declined: { label: "Declined", cls: "bg-red-100 text-red-700" },
+  expired: { label: "No reply", cls: "bg-amber-100 text-amber-800" },
+  paid: { label: "Paid", cls: "bg-green-100 text-green-700" },
+  shipped: { label: "Shipped", cls: "bg-green-100 text-green-700" },
+  delivered: { label: "Delivered", cls: "bg-green-100 text-green-700" },
+  cancelled: { label: "Cancelled", cls: "bg-neutral-100 text-neutral-500" },
+};
+
+/** `order` is true for catalog orders, where "confirmed" reads as "Order placed". */
+function StageChip({ stage, order }: { stage: RfqStage; order?: boolean }) {
+  const s = STAGE_STYLE[stage];
+  const label = order && stage === "confirmed" ? "Order placed" : s.label;
+  return (
+    <span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium ${s.cls}`}>
+      {label}
+    </span>
+  );
+}
+
+const STEPS: { stage: RfqStage; label: string }[] = [
+  { stage: "sent", label: "RFQ sent" },
+  { stage: "confirmed", label: "Confirmed" },
+  { stage: "paid", label: "Paid" },
+  { stage: "shipped", label: "Shipped" },
+  { stage: "delivered", label: "Delivered" },
+];
+const STEP_ORDER: RfqStage[] = ["sent", "confirmed", "paid", "shipped", "delivered"];
+
+/** One supplier's RFQ or catalog order: where it is now, and the one thing the buyer can do next. */
+function SupplierProgress({
+  r,
+  onPay,
+  paying,
+  onCancel,
+  cancelling,
+}: {
+  r: RfqResult;
+  onPay: () => void;
+  paying: boolean;
+  onCancel: () => void;
+  cancelling: boolean;
+}) {
+  const stage: RfqStage = r.stage ?? "sent";
+  const sendFailed = r.status === "failed";
+  const closed = stage === "declined" || stage === "expired" || stage === "cancelled";
+  const reached = STEP_ORDER.indexOf(stage);
+  const isOrder = r.orderType === "catalog";
+  // Catalog orders skip the "RFQ sent" step, and "confirmed" reads as "Order placed".
+  const steps = (isOrder ? STEPS.filter((s) => s.stage !== "sent") : STEPS).map((s) =>
+    isOrder && s.stage === "confirmed" ? { ...s, label: "Order placed" } : s
+  );
+
+  return (
+    <div className="space-y-2 rounded-lg border border-neutral-200 bg-white p-3 text-xs">
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-semibold text-neutral-900">
+          {r.supplierName}
+          {r.referenceNumber && (
+            <span className="ml-2 font-normal text-neutral-400">{r.referenceNumber}</span>
+          )}
+        </span>
+        {sendFailed ? (
+          <span className="inline-block rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-medium text-red-700">
+            Not sent
+          </span>
+        ) : (
+          <StageChip stage={stage} order={isOrder} />
+        )}
+      </div>
+
+      {sendFailed && (
+        <p className="text-[11px] text-red-600">
+          {r.error ?? (isOrder ? "This order couldn't be placed." : "This RFQ couldn't be sent.")}
+        </p>
+      )}
+
+      {!sendFailed && !closed && (
+        <ol className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+          {steps.map((s) => {
+            const done = reached >= STEP_ORDER.indexOf(s.stage);
+            return (
+              <li
+                key={s.stage}
+                className={`flex items-center gap-1 ${done ? "font-medium text-green-700" : "text-neutral-400"}`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${done ? "bg-green-600" : "bg-neutral-300"}`} />
+                {s.label}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {!sendFailed && r.emailed === false && stage === "sent" && (
+        <p className="text-[11px] text-amber-700">
+          Email not delivered. The supplier will see this RFQ in their dashboard.
+        </p>
+      )}
+
+      {!sendFailed && stage === "sent" && !isOrder && (
+        <div className="flex items-center justify-between gap-3 text-[11px] text-neutral-500">
+          <span>Waiting for the supplier to confirm price and lead time.</span>
+          {r.rfqId && (
+            <button
+              onClick={onCancel}
+              disabled={cancelling}
+              className="shrink-0 font-medium text-neutral-500 hover:text-neutral-800 disabled:opacity-40"
+            >
+              {cancelling ? "Cancelling…" : "Cancel RFQ"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {stage === "confirmed" && r.confirmedTotal != null && (
+        <div className="flex items-center justify-between gap-3 rounded-md bg-blue-50 px-3 py-2">
+          <span className="text-blue-800">
+            {isOrder ? "Order total" : "Confirmed"}:{" "}
+            {formatMoney(r.confirmedTotal, r.confirmedCurrency ?? BUYER_CURRENCY)}
+            {r.confirmedLeadTimeDays != null && ` · ${r.confirmedLeadTimeDays} days`}
+            {!isOrder &&
+              r.estimatedTotal != null &&
+              r.estimatedTotal !== r.confirmedTotal &&
+              (r.confirmedCurrency ?? BUYER_CURRENCY) === BUYER_CURRENCY && (
+                <span className="block text-[11px] text-blue-700">
+                  Estimated {formatMoney(r.estimatedTotal, BUYER_CURRENCY)}. The supplier changed the price.
+                </span>
+              )}
+          </span>
+          {r.rfqId && (
+            <button
+              onClick={onPay}
+              disabled={paying}
+              className="shrink-0 rounded-md bg-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#EA580C]/90 disabled:opacity-40"
+            >
+              {paying ? "Opening payment…" : "Pay now"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {stage === "paid" && (
+        <p className="text-[11px] text-neutral-500">
+          Payment received. The supplier has been notified and will ship your items.
+        </p>
+      )}
+      {(stage === "shipped" || stage === "delivered") && (r.carrier || r.trackingNumber) && (
+        <p className="text-[11px] text-neutral-500">
+          {[r.carrier, r.trackingNumber].filter(Boolean).join(" · ")}
+        </p>
+      )}
+      {(stage === "declined" || stage === "expired") && (
+        <p className="text-[11px] text-amber-700">
+          {stage === "declined" ? "This supplier declined." : "This supplier hasn't replied."} Request a
+          quote from another supplier in the table below.
+        </p>
       )}
     </div>
   );
@@ -1589,7 +1732,7 @@ function WebReplyCard({
               <li key={o.id} className="flex flex-wrap items-baseline gap-x-1.5">
                 <span className="font-semibold text-neutral-800">[{o.id}]</span>
                 <a
-                  href={o.url}
+                  href={safeHref(o.url) ?? "#"}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-[#EA580C] hover:underline"

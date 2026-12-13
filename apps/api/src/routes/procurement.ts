@@ -6,11 +6,13 @@ import { webSourcingAvailable } from "../procurement/lib/webSourcing/index.js";
 import { db } from "../db/client.js";
 import { procurementTasks } from "../db/procurementSchema.js";
 import { procurers } from "../db/procurersSchema.js";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc, and, inArray } from "drizzle-orm";
+import { supplierOrders } from "../db/suppliersSchema.js";
 import type { ProcurementRequest } from "../procurement/state.js";
 import { requireProcurerAuth } from "../agent/lib/procurerAuth.js";
 import { normalizeCountry } from "../procurement/lib/countryFilter.js";
 import { claimGuestSearch, refundGuestSearch, blockGuests } from "../agent/lib/guestQuota.js";
+import { createAgentRfq } from "../procurement/lib/createAgentRfq.js";
 
 export const procurementRouter = Router();
 const graphPromise = buildProcurementGraph();
@@ -251,10 +253,42 @@ procurementRouter.get("/procurement/:id", requireProcurerAuth, async (req, res) 
     // Early in a run the graph snapshot can be empty; fall back to the saved task so the
     // frontend always has a status (and the request) to render.
     const values = snapshot.values ?? {};
+
+    // The graph's rfqResults is only a snapshot taken when the RFQ was sent.
+    // The real progress lives in the orders table, so overlay it on every read.
+    const rawResults: any[] = values.rfqResults ?? [];
+    const rfqIds = rawResults.map((r) => r.rfqId).filter(Boolean) as string[];
+
+    const orders = rfqIds.length
+      ? await db.select().from(supplierOrders).where(inArray(supplierOrders.rfqId, rfqIds))
+      : [];
+    const orderByRfq = new Map(orders.map((o) => [o.rfqId as string, o]));
+
+    // Order status -> the stage the page shows
+    const STAGE_BY_ORDER_STATUS: Record<string, string> = {
+      pending: "confirmed", // quote accepted, awaiting payment ("Pay now")
+      confirmed: "paid", // payment verified
+      shipped: "shipped",
+      delivered: "delivered",
+      cancelled: "cancelled",
+    };
+
+    const rfqResults = rawResults.map((r) => {
+      const order = r.rfqId ? orderByRfq.get(r.rfqId) : undefined;
+      if (!order) return r;
+      return {
+        ...r,
+        stage: STAGE_BY_ORDER_STATUS[order.status] ?? r.stage,
+        confirmedTotal: Number(order.total),
+        confirmedCurrency: order.currency,
+      };
+    });
+
     res.json({
       task,
       state: {
         ...values,
+        rfqResults,
         request: values.request ?? task.request,
         // While the purchase runs in the background the graph snapshot can still say
         // "awaiting_approval", so the saved task status wins in that window.
@@ -380,5 +414,74 @@ procurementRouter.post("/procurement/:id/approve", requireProcurerAuth, blockGue
     if (!res.headersSent) {
       res.status(500).json({ error: "Something went wrong processing this decision." });
     }
+  }
+});
+
+// Sends an RFQ to one supplier for one BOM line. Used by the per-row "Send RFQ" button.
+procurementRouter.post("/procurement/:id/rfq", requireProcurerAuth, blockGuests, async (req, res) => {
+  try {
+    let task: typeof procurementTasks.$inferSelect | null;
+    try {
+      task = await loadOwnedTask(req.params.id, req.procurer!.email);
+    } catch {
+      task = null; // malformed id
+    }
+    if (!task) return res.status(404).json({ error: "not found" });
+
+    const { lineItemIndex, supplierId } = req.body ?? {};
+    if (!Number.isInteger(lineItemIndex) || lineItemIndex < 0 || typeof supplierId !== "string") {
+      return res.status(400).json({ error: "lineItemIndex and supplierId are required" });
+    }
+
+    const graph = await graphPromise;
+    const config = { configurable: { thread_id: task.threadId } };
+    const snapshot = await graph.getState(config);
+
+    const liq = snapshot.values?.lineItemQuotes?.[lineItemIndex];
+    if (!liq) return res.status(400).json({ error: "Unknown line item" });
+
+    // Use the server's own quote. The unitPrice sent by the browser is ignored.
+    const quote = (liq.scoredQuotes ?? liq.topQuotes ?? []).find(
+      (q: any) => q.supplierId === supplierId && (!q.source || q.source === "registered")
+    );
+    if (!quote) return res.status(400).json({ error: "That supplier isn't an option for this item" });
+
+    const r = task.request as ProcurementRequest;
+    const result = await createAgentRfq({
+      taskId: task.id,
+      procurerId: req.procurer!.procurerId,
+      leg: {
+        supplierName: quote.supplierName,
+        supplierId,
+        lineItems: [liq.lineItem],
+        quotes: [quote],
+        legCost: quote.totalCost ?? 0,
+      },
+      legIndex: lineItemIndex,
+      requester: { name: r.requesterName, email: r.requesterEmail },
+      requiredBy: r.requiredBy,
+    });
+
+    // The page reads RFQ progress from the graph state, so record this RFQ there too.
+    const newEntry = {
+      supplierName: quote.supplierName,
+      supplierId,
+      status: "sent",
+      rfqId: result.rfqId,
+      referenceNumber: result.referenceNumber,
+      emailed: result.emailed,
+      lineItemIndexes: [lineItemIndex],
+      stage: "sent",
+      estimatedTotal: quote.totalCost ?? undefined,
+    };
+    // Re-read the state so an RFQ recorded a moment ago (e.g. a quick second click) isn't overwritten.
+    const fresh = await graph.getState(config);
+    const existing = fresh.values?.rfqResults ?? [];
+    await graph.updateState(config, { rfqResults: [...existing, newEntry] });
+
+    res.status(201).json(result);
+  } catch (err) {
+    console.error("RFQ failed", err);
+    res.status(500).json({ error: "Couldn't send the RFQ" });
   }
 });
