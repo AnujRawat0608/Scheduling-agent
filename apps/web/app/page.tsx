@@ -1,10 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Maximize2, X } from "lucide-react";
 import { Inter, IBM_Plex_Mono } from "next/font/google";
 import { getCalApi } from "@calcom/embed-react";
 
@@ -223,155 +221,6 @@ function Card({ label = "Example", children }: { label?: string; children: React
       </div>
       {children}
     </div>
-  );
-}
-
-/**
- * A real screen recording. File lives in apps/web/public/demos/
- * Has an "enlarge" button: the video grows to about 1100px wide (90% of the screen on small
- * screens) over a dimmed page. It is drawn through a portal to document.body so that
- * position: fixed is never affected by a transformed ancestor.
- */
-function Demo({
-  src,
-  label = "Real recording",
-  priority = false,
-}: {
-  src: string; // e.g. "/demos/hero.webm"
-  label?: string;
-  priority?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [startAt, setStartAt] = useState(0);
-  const inlineRef = useRef<HTMLVideoElement>(null);
-
-  const open = () => {
-    setStartAt(inlineRef.current?.currentTime ?? 0); // continue from the same moment
-    inlineRef.current?.pause();
-    setExpanded(true);
-  };
-
-  const close = () => {
-    setExpanded(false);
-    inlineRef.current?.play().catch(() => {});
-  };
-
-  // Esc closes, and the page behind doesn't scroll while open
-  useEffect(() => {
-    if (!expanded) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [expanded]);
-
-  return (
-    <>
-      <figure className="group relative overflow-hidden rounded-md border border-white/10 bg-white/[0.03]">
-        <video
-          ref={inlineRef}
-          className="block h-auto w-full motion-reduce:hidden"
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload={priority ? "auto" : "metadata"}
-          aria-label="Screen recording of Metis sourcing a part"
-        >
-          <source src={src} type="video/webm" />
-        </video>
-
-        <button
-          type="button"
-          onClick={open}
-          aria-label="Enlarge video"
-          className={`absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-md bg-black/60 text-white opacity-100 backdrop-blur transition hover:bg-black/80 focus-visible:opacity-100 motion-reduce:hidden lg:opacity-0 lg:group-hover:opacity-100 ${focusRing}`}
-        >
-          <Maximize2 size={18} aria-hidden />
-        </button>
-
-        <figcaption
-          className="border-t border-white/10 px-4 py-2 text-[11px] uppercase tracking-[0.1em] text-white/50"
-          style={mono}
-        >
-          {label}
-        </figcaption>
-      </figure>
-
-      {expanded &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Enlarged demo video"
-            onClick={close}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm md:p-8"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="relative w-[min(1100px,90vw)] overflow-hidden rounded-md border border-white/10 bg-black shadow-[0_30px_80px_-10px_rgba(0,0,0,0.8)]"
-            >
-              <video
-                className="block max-h-[85vh] w-full"
-                autoPlay
-                muted
-                loop
-                playsInline
-                controls
-                onLoadedMetadata={(e) => {
-                  e.currentTarget.currentTime = startAt;
-                }}
-              >
-                <source src={src} type="video/webm" />
-              </video>
-
-              <button
-                type="button"
-                onClick={close}
-                aria-label="Close video"
-                autoFocus
-                className={`absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-md bg-black/60 text-white backdrop-blur transition hover:bg-black/80 ${focusRing}`}
-              >
-                <X size={18} aria-hidden />
-              </button>
-            </div>
-          </div>,
-          document.body
-        )}
-    </>
-  );
-}
-
-/** A real screenshot. File lives in apps/web/public/demos/ */
-function Shot({
-  src,
-  alt,
-  width,
-  height,
-  label = "Real screenshot",
-}: {
-  src: string;
-  alt: string;
-  width: number;
-  height: number;
-  label?: string;
-}) {
-  return (
-    <figure className="overflow-hidden rounded-md border border-white/10 bg-white/[0.03]">
-      <Image src={src} alt={alt} width={width} height={height} className="block h-auto w-full" />
-      <figcaption
-        className="border-t border-white/10 px-4 py-2 text-[11px] uppercase tracking-[0.1em] text-white/50"
-        style={mono}
-      >
-        {label}
-      </figcaption>
-    </figure>
   );
 }
 
@@ -648,11 +497,6 @@ export default function Home() {
             <p className="mt-4 text-[13px] text-white/45">
               20 minutes with the founder. A few free pilot spots are open.
             </p>
-
-            {/* Hero demo video: apps/web/public/demos/hero.webm */}
-            <div className="mt-14 max-w-[960px]">
-              <Demo src="/demos/hero.webm" priority />
-            </div>
           </section>
 
           {/* OVERVIEW */}
@@ -701,17 +545,6 @@ export default function Home() {
               <Cta href={SUPPLIER_LOGIN_HREF} variant="secondary">
                 Supplier log in
               </Cta>
-            </div>
-
-            {/* Supplier dashboard screenshot: apps/web/public/demos/supplier-dashboard.png */}
-            <div className="mt-12">
-              <Shot
-                src="/demos/supplier-dashboard.png"
-                alt="Metis supplier dashboard showing open RFQs, quote activity and profile health"
-                width={1898}
-                height={660}
-                label="Real screenshot · supplier dashboard"
-              />
             </div>
           </Section>
 
