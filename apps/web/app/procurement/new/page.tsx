@@ -17,6 +17,7 @@ import { RiskNewsFeed } from "../../../components/RiskNews";
 import { SupplierTrustCell } from "../../../components/SupplierTrustCell";
 import { RequestComposer } from "../../../components/RequestComposer";
 import { RfqFormModal } from "./_components/RfqFormModal";
+import { SupplierAnalysis } from "../../../components/SupplierAnalysis";
 
 import {
   createProcurementTask,
@@ -1195,6 +1196,14 @@ function NewProcurementInner() {
                             </table>
                           </div>
                         )}
+
+                        <SupplierAnalysis
+                            quotes={registeredQuotes}
+                            item={liq.lineItem.item}
+                            quantity={liq.lineItem.quantity}
+                            show={money}
+                            isRecommended={(q) => isRecommendedOffer(liq.lineItem.item, q)}
+                          />
 
                         {/* Web results: name and price only */}
                         {webQuotes.length > 0 && (
