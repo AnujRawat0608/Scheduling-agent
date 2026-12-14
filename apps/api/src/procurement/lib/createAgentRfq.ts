@@ -80,11 +80,15 @@ function convertUnitPrice(unitPrice: number, from: string, to: string, rates: Ra
  * Creates the RFQ row (same table the manual "Send RFQ" form uses, so the supplier sees it in
  * their dashboard like any other) and emails the supplier.
  *
- * The RFQ is raised in the currency the buyer selected, and each line carries a FIXED unit price:
- * the supplier's own listed price, converted at today's rate. The supplier cannot change it
- * (the quote route enforces that on the server).
+ * Automated RFQ (no `custom`): the RFQ is raised in the currency the buyer selected, and each line
+ * carries a FIXED unit price: the supplier's own listed price, converted at today's rate. The
+ * supplier cannot change it (the quote route enforces that on the server).
  *
- * Each priced line also carries the tax rate and shipping from the listing the plan was built on,
+ * Custom RFQ (`custom` set, entered by the buyer in the RFQ form): the supplier sets the price.
+ * The RFQ is in the listing's own currency, lines carry the listing as a reference plus the buyer's
+ * target price and reasons, and no unit price is fixed.
+ *
+ * Each line also carries the tax rate and shipping from the listing the plan was built on,
  * so that when the buyer accepts the quote the order total matches the plan they approved.
  *
  * Safe to call twice for the same task + supplier: the unique index on (task_id, supplier_id)
@@ -98,8 +102,10 @@ export async function createAgentRfq(input: {
   legIndex: number;
   requester: { name: string; email: string };
   requiredBy?: string;
+  /** Buyer-entered RFQ: the supplier sets the price. Absent = the automated, fixed-price RFQ. */
+  custom?: { requiredBy?: string; targetUnitPrice?: number; reasons?: string[]; notes?: string };
 }): Promise<AgentRfqResult> {
-  const { taskId, procurerId, leg, legIndex, requester, requiredBy } = input;
+  const { taskId, procurerId, leg, legIndex, requester, requiredBy, custom } = input;
   const supplierId = leg.supplierId as string; // non-null: the caller rejects legs without one
 
   const [existing] = await db
@@ -119,7 +125,8 @@ export async function createAgentRfq(input: {
   /* ---------- Currency and fixed unit prices ---------- */
   // legsFromAssignment pushes lineItems and quotes in the same order, so index i matches.
   const aligned = leg.quotes.length === leg.lineItems.length;
-  const buyerCurrency = await buyerCurrencyFor(taskId);
+  // Custom RFQs are quoted in the listing's currency, so no buyer-currency lookup is needed.
+  const buyerCurrency = custom ? null : await buyerCurrencyFor(taskId);
 
   let rates: RateTable | null = null;
   if (buyerCurrency) {
@@ -137,7 +144,11 @@ export async function createAgentRfq(input: {
 
   let rfqCurrency: string | null;
   let priced: (PricedLine | null)[];
-  if (buyerCurrency && aligned && converted.length > 0 && converted.every(Boolean)) {
+  if (custom) {
+    // The supplier sets the price, so leave it open.
+    rfqCurrency = leg.quotes[0]?.currency ?? null;
+    priced = leg.lineItems.map(() => null);
+  } else if (buyerCurrency && aligned && converted.length > 0 && converted.every(Boolean)) {
     // The normal case: the RFQ is in the buyer's currency.
     rfqCurrency = buyerCurrency;
     priced = converted;
@@ -184,6 +195,19 @@ export async function createAgentRfq(input: {
             shippingCost: shippingIn(quote),
           }
         : {}),
+      // Custom RFQ: no fixed price, but keep the listing's tax and shipping so the
+      // accepted order total stays correct.
+      ...(custom && quote
+        ? {
+            listedUnitPrice: round2(quote.unitPrice),
+            listedCurrency: quote.currency,
+            taxRate: quote.taxRate ?? null,
+            taxInclusive: quote.taxInclusive === true,
+            shippingCost: round2(quote.shippingCost),
+            ...(custom.targetUnitPrice ? { targetUnitPrice: custom.targetUnitPrice } : {}),
+            reasons: custom.reasons ?? [],
+          }
+        : {}),
     };
   });
 
@@ -197,10 +221,26 @@ export async function createAgentRfq(input: {
   } else {
     priceNote = "Please quote your unit price.";
   }
-  const notes = oneLine(
-    `Raised automatically by the procurement agent. ${priceNote}${first ? ` Your listed lead time is ${first.leadTimeDays} days.` : ""} Please confirm availability and lead time.`,
+
+  const cur = first?.currency ?? rfqCurrency ?? "";
+  const customNotes = oneLine(
+    [
+      "Custom request from the buyer. Please quote your own price.",
+      custom?.reasons?.length ? `Reason: ${custom.reasons.join(", ")}.` : null,
+      custom?.targetUnitPrice ? `Target unit price: ${cur} ${custom.targetUnitPrice}.` : null,
+      first ? `Your listing: ${cur} ${round2(first.unitPrice)}, ${first.leadTimeDays} days, MOQ ${first.moq}.` : null,
+      custom?.notes ? `Buyer notes: ${custom.notes}` : null,
+    ]
+      .filter(Boolean)
+      .join(" "),
     500
   );
+  const notes = custom
+    ? customNotes
+    : oneLine(
+        `Raised automatically by the procurement agent. ${priceNote}${first ? ` Your listed lead time is ${first.leadTimeDays} days.` : ""} Please confirm availability and lead time.`,
+        500
+      );
 
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + REPLY_WITHIN_DAYS);
@@ -219,7 +259,7 @@ export async function createAgentRfq(input: {
         status: "sent",
         currency: rfqCurrency,
         dueDate,
-        requiredDeliveryDate: parseLocalDate(requiredBy),
+        requiredDeliveryDate: parseLocalDate(custom?.requiredBy ?? requiredBy),
         lineItems,
         notes,
       })

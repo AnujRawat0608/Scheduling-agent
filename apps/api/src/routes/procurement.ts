@@ -417,18 +417,28 @@ procurementRouter.post("/procurement/:id/approve", requireProcurerAuth, blockGue
   }
 });
 
-// Sends an RFQ to one supplier for one BOM line. Used by the per-row "Send RFQ" button.
+// Reasons a buyer can pick on the RFQ form. Anything else sent by the browser is dropped.
+const RFQ_REASONS = ["Below MOQ", "Urgent", "Bulk discount", "Customization", "Other"];
+
+/** A positive price under 10 million, rounded to 2 decimals. null = not a valid price. */
+const validMoney = (v: unknown): number | null => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 && n < 10_000_000 ? Math.round(n * 100) / 100 : null;
+};
+
+// Sends an RFQ to one supplier for one BOM line. Used by the per-row "Send RFQ" form.
+// The supplier sets the price: the buyer's target price and reasons are shared with them,
+// while the maximum price stays private (it is only saved on the buyer's side).
 procurementRouter.post("/procurement/:id/rfq", requireProcurerAuth, blockGuests, async (req, res) => {
   try {
+    console.log("RFQ ROUTE v2, body:", req.body); // temporary: remove once you've confirmed this route runs
+
     let task: typeof procurementTasks.$inferSelect | null;
-    try {
-      task = await loadOwnedTask(req.params.id, req.procurer!.email);
-    } catch {
-      task = null; // malformed id
-    }
+    try { task = await loadOwnedTask(req.params.id, req.procurer!.email); } catch { task = null; }
     if (!task) return res.status(404).json({ error: "not found" });
 
-    const { lineItemIndex, supplierId } = req.body ?? {};
+    const b = req.body ?? {};
+    const { lineItemIndex, supplierId } = b;
     if (!Number.isInteger(lineItemIndex) || lineItemIndex < 0 || typeof supplierId !== "string") {
       return res.status(400).json({ error: "lineItemIndex and supplierId are required" });
     }
@@ -436,15 +446,38 @@ procurementRouter.post("/procurement/:id/rfq", requireProcurerAuth, blockGuests,
     const graph = await graphPromise;
     const config = { configurable: { thread_id: task.threadId } };
     const snapshot = await graph.getState(config);
-
     const liq = snapshot.values?.lineItemQuotes?.[lineItemIndex];
     if (!liq) return res.status(400).json({ error: "Unknown line item" });
 
-    // Use the server's own quote. The unitPrice sent by the browser is ignored.
+    // Use the server's own quote. Any price the browser sends as unitPrice is ignored.
     const quote = (liq.scoredQuotes ?? liq.topQuotes ?? []).find(
       (q: any) => q.supplierId === supplierId && (!q.source || q.source === "registered")
     );
     if (!quote) return res.status(400).json({ error: "That supplier isn't an option for this item" });
+
+    const quantity = b.quantity === undefined ? liq.lineItem.quantity : b.quantity;
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1_000_000) {
+      return res.status(400).json({ error: "Quantity must be a whole number of at least 1" });
+    }
+
+    let requiredBy: string | undefined;
+    if (b.requiredBy) {
+      if (typeof b.requiredBy !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(b.requiredBy) || isPastDate(b.requiredBy)) {
+        return res.status(400).json({ error: "The need-by date is invalid or in the past" });
+      }
+      requiredBy = b.requiredBy;
+    }
+
+    const targetUnitPrice = b.targetUnitPrice == null ? undefined : validMoney(b.targetUnitPrice);
+    const maxUnitPrice = b.maxUnitPrice == null ? undefined : validMoney(b.maxUnitPrice);
+    if (targetUnitPrice === null || maxUnitPrice === null) {
+      return res.status(400).json({ error: "Prices must be positive numbers" });
+    }
+
+    const reasons = Array.isArray(b.reasons)
+      ? b.reasons.filter((r: unknown) => typeof r === "string" && RFQ_REASONS.includes(r)).slice(0, 5)
+      : [];
+    const notes = typeof b.notes === "string" ? b.notes.trim().slice(0, 300) : "";
 
     const r = task.request as ProcurementRequest;
     const result = await createAgentRfq({
@@ -453,31 +486,36 @@ procurementRouter.post("/procurement/:id/rfq", requireProcurerAuth, blockGuests,
       leg: {
         supplierName: quote.supplierName,
         supplierId,
-        lineItems: [liq.lineItem],
+        lineItems: [{ ...liq.lineItem, quantity }],
         quotes: [quote],
         legCost: quote.totalCost ?? 0,
       },
       legIndex: lineItemIndex,
       requester: { name: r.requesterName, email: r.requesterEmail },
       requiredBy: r.requiredBy,
+      custom: { requiredBy, targetUnitPrice, reasons, notes },
     });
 
     // The page reads RFQ progress from the graph state, so record this RFQ there too.
     const newEntry = {
       supplierName: quote.supplierName,
       supplierId,
-      status: "sent",
+      status: "sent" as const,
       rfqId: result.rfqId,
       referenceNumber: result.referenceNumber,
       emailed: result.emailed,
+      sentAt: new Date().toISOString(),
       lineItemIndexes: [lineItemIndex],
       stage: "sent",
-      estimatedTotal: quote.totalCost ?? undefined,
+      quantity,
+      maxUnitPrice,
     };
     // Re-read the state so an RFQ recorded a moment ago (e.g. a quick second click) isn't overwritten.
     const fresh = await graph.getState(config);
     const existing = fresh.values?.rfqResults ?? [];
-    await graph.updateState(config, { rfqResults: [...existing, newEntry] });
+    if (!existing.some((e: any) => e.rfqId === result.rfqId)) {
+      await graph.updateState(config, { rfqResults: [...existing, newEntry] } as any);
+    }
 
     res.status(201).json(result);
   } catch (err) {

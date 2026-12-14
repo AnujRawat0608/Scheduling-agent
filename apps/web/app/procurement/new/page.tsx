@@ -16,19 +16,19 @@ import { RfqQuoteStatus } from "../../../components/RfqQuoteStatus";
 import { RiskNewsFeed } from "../../../components/RiskNews";
 import { SupplierTrustCell } from "../../../components/SupplierTrustCell";
 import { RequestComposer } from "../../../components/RequestComposer";
+import { RfqFormModal } from "./_components/RfqFormModal";
 
 import {
   createProcurementTask,
   fetchProcurementTask,
   requestQuoteFromSupplier,
-  cancelRfq,
-  startRfqPayment,
   type QuoteScore,
   type FulfillmentPlan,
   type FulfillmentLeg,
   type RiskAssessment,
   type RfqResult,
   type RfqStage,
+  type RfqRequestInput,
   type WebReply,
 } from "../../../lib/procurementApi";
 
@@ -317,10 +317,11 @@ function NewProcurementInner() {
     setCart(({ [key]: _gone, ...rest }) => rest);
   }
 
-  // A different task starts with a clean "viewed" list and an empty cart.
+  // A different task starts with a clean "viewed" list, an empty cart and no open RFQ form.
   useEffect(() => {
     setViewed(new Set());
     setCart({});
+    setRfqForm(null);
   }, [activeTaskId]);
 
   // Display currency (buyer's choice, remembered in the browser) + live exchange rates
@@ -362,24 +363,11 @@ function NewProcurementInner() {
   // Ask one supplier for a quote on one BOM line. An RFQ is not binding: nothing is
   // ordered until the supplier confirms and the buyer pays.
   const sendRfq = useMutation({
-    mutationFn: (input: { lineItemIndex: number; supplierId: string; offerItem?: string; unitPrice: number }) =>
-      requestQuoteFromSupplier(activeTaskId as string, input),
+    mutationFn: (input: RfqRequestInput) => requestQuoteFromSupplier(activeTaskId as string, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["procurement", activeTaskId] }),
   });
-
-  const cancel = useMutation({
-    mutationFn: (rfqId: string) => cancelRfq(activeTaskId as string, rfqId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["procurement", activeTaskId] }),
-  });
-
-  // Payment happens per supplier, for the amount the supplier confirmed.
-  // The server marks it paid when the payment provider confirms; polling then picks it up.
-  const pay = useMutation({
-    mutationFn: (rfqId: string) => startRfqPayment(activeTaskId as string, rfqId),
-    onSuccess: ({ paymentUrl }) => {
-      if (/^https?:\/\//i.test(paymentUrl)) window.location.href = paymentUrl;
-    },
-  });
+  // The RFQ form that is currently open (null = closed).
+  const [rfqForm, setRfqForm] = useState<{ q: QuoteScore; i: number; item: string; qty: number } | null>(null);
 
   async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.target;
@@ -581,8 +569,6 @@ function NewProcurementInner() {
 
   const rfqActionError =
     (sendRfq.isError && (sendRfq.error as Error).message) ||
-    (cancel.isError && (cancel.error as Error).message) ||
-    (pay.isError && (pay.error as Error).message) ||
     null;
 
   // The request box. Shown under the heading before a request, and pinned to the bottom once results are showing.
@@ -836,14 +822,7 @@ function NewProcurementInner() {
                 Your orders &amp; quotes
               </h3>
               {state.rfqResults.map((r, idx) => (
-                <SupplierProgress
-                  key={`${r.rfqId ?? r.supplierId}-${idx}`}
-                  r={r}
-                  onPay={() => r.rfqId && pay.mutate(r.rfqId)}
-                  paying={pay.isPending && pay.variables === r.rfqId}
-                  onCancel={() => r.rfqId && cancel.mutate(r.rfqId)}
-                  cancelling={cancel.isPending && cancel.variables === r.rfqId}
-                />
+                <SupplierProgress key={`${r.rfqId ?? r.supplierId}-${idx}`} r={r} />
               ))}
 
               <p className="text-[11px] text-neutral-500">
@@ -1181,14 +1160,10 @@ function NewProcurementInner() {
                                                 <StageChip stage={rfq.stage ?? "sent"} />
                                               ) : canRequest ? (
                                                 <button
-                                                  onClick={() =>
-                                                    sendRfq.mutate({
-                                                      lineItemIndex: i,
-                                                      supplierId: q.supplierId as string,
-                                                      offerItem: q.offerItem,
-                                                      unitPrice: q.unitPrice,
-                                                    })
-                                                  }
+                                                  onClick={() => {
+                                                    if (isOutlier && !window.confirm("This price is much higher than the cheapest option. Request a quote anyway?")) return;
+                                                    setRfqForm({ q, i, item: liq.lineItem.item, qty: liq.lineItem.quantity });
+                                                  }}
                                                   disabled={sendRfq.isPending}
                                                   className="whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10 disabled:opacity-40"
                                                 >
@@ -1406,6 +1381,25 @@ function NewProcurementInner() {
         </Link>
       </footer>
       )}
+
+      {/* RFQ form: opens when the buyer clicks "Send RFQ" on a supplier row */}
+      {rfqForm && (
+        <RfqFormModal
+          q={rfqForm.q}
+          item={rfqForm.item}
+          defaultQty={rfqForm.qty}
+          defaultDate={state?.request?.requiredBy}
+          sending={sendRfq.isPending}
+          error={sendRfq.isError ? (sendRfq.error as Error).message : null}
+          onClose={() => { sendRfq.reset(); setRfqForm(null); }}
+          onSubmit={(v) =>
+            sendRfq.mutate(
+              { lineItemIndex: rfqForm.i, supplierId: rfqForm.q.supplierId as string, offerItem: rfqForm.q.offerItem, ...v },
+              { onSuccess: () => setRfqForm(null) }
+            )
+          }
+        />
+      )}
     </main>
   );
 }
@@ -1577,20 +1571,8 @@ const STEPS: { stage: RfqStage; label: string }[] = [
 ];
 const STEP_ORDER: RfqStage[] = ["sent", "confirmed", "paid", "shipped", "delivered"];
 
-/** One supplier's RFQ or catalog order: where it is now, and the one thing the buyer can do next. */
-function SupplierProgress({
-  r,
-  onPay,
-  paying,
-  onCancel,
-  cancelling,
-}: {
-  r: RfqResult;
-  onPay: () => void;
-  paying: boolean;
-  onCancel: () => void;
-  cancelling: boolean;
-}) {
+/** One supplier's RFQ or catalog order: where it is now. Paying and cancelling happen in RfqQuoteStatus below. */
+function SupplierProgress({ r }: { r: RfqResult }) {
   const stage: RfqStage = r.stage ?? "sent";
   const sendFailed = r.status === "failed";
   const closed = stage === "declined" || stage === "expired" || stage === "cancelled";
@@ -1649,44 +1631,15 @@ function SupplierProgress({
       )}
 
       {!sendFailed && stage === "sent" && !isOrder && (
-        <div className="flex items-center justify-between gap-3 text-[11px] text-neutral-500">
-          <span>Waiting for the supplier to confirm price and lead time.</span>
-          {r.rfqId && (
-            <button
-              onClick={onCancel}
-              disabled={cancelling}
-              className="shrink-0 font-medium text-neutral-500 hover:text-neutral-800 disabled:opacity-40"
-            >
-              {cancelling ? "Cancelling…" : "Cancel RFQ"}
-            </button>
-          )}
-        </div>
+        <p className="text-[11px] text-neutral-500">Waiting for the supplier to confirm price and lead time.</p>
       )}
 
       {stage === "confirmed" && r.confirmedTotal != null && (
-        <div className="flex items-center justify-between gap-3 rounded-md bg-blue-50 px-3 py-2">
-          <span className="text-blue-800">
-            {isOrder ? "Order total" : "Confirmed"}:{" "}
-            {formatMoney(r.confirmedTotal, r.confirmedCurrency ?? BUYER_CURRENCY)}
-            {r.confirmedLeadTimeDays != null && ` · ${r.confirmedLeadTimeDays} days`}
-            {!isOrder &&
-              r.estimatedTotal != null &&
-              r.estimatedTotal !== r.confirmedTotal &&
-              (r.confirmedCurrency ?? BUYER_CURRENCY) === BUYER_CURRENCY && (
-                <span className="block text-[11px] text-blue-700">
-                  Estimated {formatMoney(r.estimatedTotal, BUYER_CURRENCY)}. The supplier changed the price.
-                </span>
-              )}
-          </span>
-          {r.rfqId && (
-            <button
-              onClick={onPay}
-              disabled={paying}
-              className="shrink-0 rounded-md bg-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#EA580C]/90 disabled:opacity-40"
-            >
-              {paying ? "Opening payment…" : "Pay now"}
-            </button>
-          )}
+        <div className="rounded-md bg-blue-50 px-3 py-2 text-blue-800">
+          {isOrder ? "Order total" : "Confirmed"}:{" "}
+          {formatMoney(r.confirmedTotal, r.confirmedCurrency ?? BUYER_CURRENCY)}
+          {r.confirmedLeadTimeDays != null && ` · ${r.confirmedLeadTimeDays} days`}
+          <span className="block text-[11px] text-blue-700">Use "Pay now" below to complete payment.</span>
         </div>
       )}
 

@@ -1,5 +1,5 @@
 "use client";
-
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, CreditCard, Landmark, ShieldCheck, Smartphone, X } from "lucide-react";
 import { formatMoney } from "../lib/format";
@@ -67,12 +67,15 @@ export function CheckoutDialog({
 
   const units = lines.reduce((n, l) => n + l.quantity, 0);
 
-  return (
+  // Rendered in a portal on document.body, above the quote window (z-50), so no clipped
+  // or scrolling parent can hide it.
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isPending && !done) onClose();
       }}
+      onClick={(e) => e.stopPropagation()}
     >
       <div
         ref={panelRef}
@@ -196,7 +199,7 @@ export function CheckoutDialog({
 
               {/* Totals */}
               <section className="rounded-lg bg-slate-50 p-4 text-sm">
-                  <div className="flex justify-between font-semibold text-slate-900">
+                <div className="flex justify-between font-semibold text-slate-900">
                   <span>Total to pay</span>
                   <span className="tabular-nums">{formatMoney(subtotal, currency)}</span>
                 </div>
@@ -229,6 +232,7 @@ export function CheckoutDialog({
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

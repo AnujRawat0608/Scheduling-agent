@@ -254,6 +254,24 @@ export interface ProcurementSnapshot {
   next: string[];
 }
 
+export interface RfqRequestInput {
+  lineItemIndex: number;
+  supplierId: string;
+  offerItem?: string;
+  quantity?: number;
+  requiredBy?: string; // YYYY-MM-DD
+  targetUnitPrice?: number;
+  maxUnitPrice?: number; // private to the buyer
+  reasons?: string[];
+  notes?: string;
+}
+
+export async function requestQuoteFromSupplier(id: string, input: RfqRequestInput) {
+  const res = await authedFetch(`/procurement/${id}/rfq`, { method: "POST", body: JSON.stringify(input) });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't send the RFQ");
+  return res.json();
+}
+
 export async function listProcurementTasks(): Promise<ProcurementTaskSummary[]> {
   const res = await authedFetch("/procurement");
   if (!res.ok) throw new Error("Failed to fetch procurement tasks");
@@ -321,14 +339,6 @@ export async function rejectProcurementTask(
   return res.json();
 }
 
-export async function requestQuoteFromSupplier(
-  id: string,
-  input: { lineItemIndex: number; supplierId: string; offerItem?: string; unitPrice: number }
-) {
-  const res = await authedFetch(`/procurement/${id}/rfq`, { method: "POST", body: JSON.stringify(input) });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't send the RFQ");
-  return res.json();
-}
 
 export async function cancelRfq(id: string, rfqId: string) {
   const res = await authedFetch(`/procurement/${id}/rfq/${rfqId}/cancel`, { method: "POST" });
