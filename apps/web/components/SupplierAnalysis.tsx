@@ -156,8 +156,16 @@ export function SupplierAnalysis({
 
       const specs = wb.addWorksheet("Specifications");
       specs.addRow(["Specification", ...quotes.map((q) => q.supplierName), "Result"]).font = { bold: true };
-      specRows.forEach((s) => specs.addRow([s.key, ...s.values, s.status]));
-      specs.columns.forEach((c) => (c.width = 24));
+      specRows.forEach((s) => {
+        const row = specs.addRow([s.key, ...s.values, s.status]);
+        if (s.status === "Different") {
+          row.eachCell((c) => {
+            c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFDE68A" } };
+          });
+        }
+      });
+      // specs.columns is null when no columns were defined up front, so set widths per column.
+      for (let c = 1; c <= quotes.length + 2; c++) specs.getColumn(c).width = 24;
 
       const buffer = await wb.xlsx.writeBuffer();
       const url = URL.createObjectURL(new Blob([buffer]));
@@ -201,24 +209,41 @@ export function SupplierAnalysis({
           {specRows.length === 0 ? (
             <p className="px-3 py-2 text-neutral-500">No specifications provided for these offers.</p>
           ) : (
-            <table className="w-full text-left">
-              <thead className="bg-neutral-50">
-                <tr>
-                  {["Specification", ...quotes.map((q) => q.supplierName), "Result"].map((h, i) => (
-                    <th key={i} className="px-3 py-2">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-200">
-                {specRows.map((s) => (
-                  <tr key={s.key}>
-                    {[s.key, ...s.values, s.status].map((v, i) => (
-                      <td key={i} className="px-3 py-2">{v}</td>
+            <>
+              <table className="w-full text-left">
+                <thead className="bg-neutral-50">
+                  <tr>
+                    {["Specification", ...quotes.map((q) => q.supplierName)].map((h, i) => (
+                      <th key={i} className="px-3 py-2">{h}</th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {specRows.map((s) => (
+                    <tr key={s.key}>
+                      <td className="px-3 py-2 font-medium">{s.key}</td>
+                      {s.values.map((v, i) => (
+                        <td
+                          key={i}
+                          className={`px-3 py-2 ${
+                            v === "Unknown"
+                              ? "text-neutral-400"
+                              : s.status === "Different"
+                                ? "bg-amber-500/20 font-medium"
+                                : ""
+                          }`}
+                        >
+                          {v}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="px-3 py-2 text-[11px] text-neutral-500">
+                Highlighted values differ between suppliers. Grey "Unknown" means the supplier didn't provide it.
+              </p>
+            </>
           )}
         </div>
       )}
