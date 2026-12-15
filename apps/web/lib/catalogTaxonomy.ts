@@ -240,11 +240,27 @@ const BY_SUBCATEGORY: Record<string, SpecField[]> = {
     { key: "Min trace / space", placeholder: "e.g. 5 / 5 mil" },
     { key: "Material", placeholder: "e.g. FR-4" },
   ],
+
+  Memory: [
+  { key: "Capacity", placeholder: "e.g. 64 GB", required: true },
+  { key: "Speed class", placeholder: "e.g. UHS-I, Class 10" },
+  { key: "Form factor", placeholder: "e.g. microSDXC" },
+  { key: "Warranty", placeholder: "e.g. 5 years" },
+],
 };
+
+const DEFAULT_SPECS: SpecField[] = [
+  { key: "Brand", placeholder: "e.g. SanDisk" },
+  { key: "Part number (MPN)", placeholder: "Exact manufacturer part number" },
+  { key: "Model", placeholder: "" },
+  { key: "Material / type", placeholder: "" },
+  { key: "Size / rating", placeholder: "" },
+  { key: "Warranty", placeholder: "e.g. 1 year" },
+];
 
 /** Suggested spec rows for a category, using the subcategory's template when there is one. */
 export function getSpecTemplate(category?: string | null, subcategory?: string | null): SpecField[] {
   if (subcategory && BY_SUBCATEGORY[subcategory]) return BY_SUBCATEGORY[subcategory];
   if (category && BY_CATEGORY[category]) return BY_CATEGORY[category];
-  return [];
+  return DEFAULT_SPECS;
 }

@@ -4,11 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import type { QuoteScore } from "../lib/procurementApi";
 import { useSupplierTrust } from "../lib/supplierTrustApi";
 import { formatMoney } from "../lib/format";
+import { compareSpecs, type SpecSource } from "../lib/specCompare";
 
-type Quote = QuoteScore & { moq?: number; quantityAvailable?: number };
+type Quote = QuoteScore & SpecSource & { moq?: number; quantityAvailable?: number };
 type Trust = NonNullable<ReturnType<typeof useSupplierTrust>["data"]>;
 
-/** Loads one supplier's trust data (a hook can't be called inside a loop). */
 function TrustLoader({ id, onLoad }: { id: string; onLoad: (id: string, t: Trust) => void }) {
   const { data } = useSupplierTrust(id);
   useEffect(() => {
@@ -52,35 +52,35 @@ export function SupplierAnalysis({
   const rows = quotes.map((q) => {
     const total = q.pricing?.converted.total ?? q.totalCost;
     const problems: string[] = [];
-    if (total === null) problems.push("no total");
-    if (q.meetsDeadline === false) problems.push("misses deadline");
-    if (q.quantityAvailable !== undefined && q.quantityAvailable < quantity) problems.push("not enough stock");
     const notes: string[] = [];
+    if (total === null) problems.push("no total");
+    if (q.quantityAvailable !== undefined && q.quantityAvailable < quantity) problems.push("not enough stock");
+    if (q.meetsDeadline === false) notes.push("misses deadline");
     if (q.moq !== undefined && q.moq > quantity) notes.push(`MOQ is ${q.moq}`);
     if (q.shippingKnown === false) notes.push("shipping not quoted");
     const info = trustInfo(q.supplierId ? trust[q.supplierId] : undefined);
     return { q, total, problems, notes, info };
   });
 
-  const eligible = rows
-    .filter((r) => !r.problems.length)
-    .sort((a, b) => a.total! - b.total!);
+  const specRows = compareSpecs(quotes);
+  const eligible = rows.filter((r) => !r.problems.length).sort((a, b) => a.total! - b.total!);
   const [best, next] = eligible;
   const totals = rows.flatMap((r) => (r.total === null ? [] : [r.total]));
   const suspicious = Math.max(...totals) > 5 * Math.min(...totals);
 
   const points: string[] = [];
   if (!best) {
-    points.push("No offer passes the deadline, stock and pricing checks.");
+    points.push("No offer passes the stock and pricing checks.");
   } else if (suspicious) {
-    points.push("Prices differ by more than 5x. Confirm them before relying on any savings figure.");
+    points.push(
+      `Verdict: confirm ${best.q.supplierName}'s unit price of ${formatMoney(best.q.unitPrice, best.q.currency)} before ordering. Offers differ by more than 5x, so savings aren't shown.`,
+    );
   } else if (next) {
     const saved = next.total! - best.total!;
     const pct = next.total ? ((saved / next.total) * 100).toFixed(1) : "0";
     points.push(`${best.q.supplierName} saves ${show(saved, currency)} (${pct}%) against ${next.q.supplierName}.`);
   }
 
-  // Where another supplier is stronger than the cheapest eligible one.
   if (best) {
     for (const r of rows) {
       if (r === best) continue;
@@ -154,11 +154,16 @@ export function SupplierAnalysis({
       });
       [4, 6, 7].forEach((c) => (sheet.getColumn(c).numFmt = "#,##0.00"));
 
+      const specs = wb.addWorksheet("Specifications");
+      specs.addRow(["Specification", ...quotes.map((q) => q.supplierName), "Result"]).font = { bold: true };
+      specRows.forEach((s) => specs.addRow([s.key, ...s.values, s.status]));
+      specs.columns.forEach((c) => (c.width = 24));
+
       const buffer = await wb.xlsx.writeBuffer();
       const url = URL.createObjectURL(new Blob([buffer]));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `supplier-analysis-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.download = `supplier-analysis-${new Date().toLocaleDateString("en-CA")}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
     } catch {
@@ -184,10 +189,38 @@ export function SupplierAnalysis({
           </button>
         )}
       </div>
+
       {open && (
         <ul className="list-disc space-y-1 rounded-lg border border-neutral-200 bg-white py-3 pl-8 pr-3 text-neutral-700">
           {points.map((p, i) => <li key={i}>{p}</li>)}
         </ul>
+      )}
+
+      {open && (
+        <div className="overflow-x-auto rounded-lg border border-neutral-200">
+          {specRows.length === 0 ? (
+            <p className="px-3 py-2 text-neutral-500">No specifications provided for these offers.</p>
+          ) : (
+            <table className="w-full text-left">
+              <thead className="bg-neutral-50">
+                <tr>
+                  {["Specification", ...quotes.map((q) => q.supplierName), "Result"].map((h, i) => (
+                    <th key={i} className="px-3 py-2">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-200">
+                {specRows.map((s) => (
+                  <tr key={s.key}>
+                    {[s.key, ...s.values, s.status].map((v, i) => (
+                      <td key={i} className="px-3 py-2">{v}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
       )}
       {error && <p className="text-red-600">{error}</p>}
     </div>

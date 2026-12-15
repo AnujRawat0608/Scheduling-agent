@@ -35,6 +35,7 @@ export interface SupplierQuote {
   simulated?: boolean;        // true = invented fallback quote, not a real offer
   respondedAt: string;
 
+
   // ── Web / catalog quotes (all optional: registered quotes never set these) ──
   source?: QuoteSource;
   sourceUrl?: string;
@@ -47,6 +48,11 @@ export interface SupplierQuote {
   leadTimeAssumed?: boolean;  // true = a default lead time was used
   flags?: QuoteFlag[];        // soft warnings (possible different size/variant). Empty/undefined = passed every check
     matchNotes?: string[];
+specs?: Record<string, unknown> | null;
+category?: string | null;
+subcategory?: string | null;
+
+    
 }
 
 /** A supplier that lists the product but shows no price ("Get quote" sites). Never scored. */

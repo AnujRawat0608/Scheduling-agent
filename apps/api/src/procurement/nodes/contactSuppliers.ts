@@ -54,6 +54,24 @@ function matchTier(listingTitle: string, requestedItem: string): 0 | 1 | 2 {
  * The filter is part of the database query, so the MAX_CANDIDATES limit is spent on suppliers
  * in the selected countries and not on rows that would be thrown away afterwards.
  */
+
+function offerSpecs(offer: typeof supplierOffers.$inferSelect): SupplierQuote["specs"] {
+  const months = offer.warrantyMonths;
+  const columns = {
+    Brand: offer.brand,
+    "Part number (MPN)": offer.mpn,
+    Condition: offer.condition,
+    Certifications: offer.certifications?.join(", "),
+    Warranty: months == null ? null : `${months} months`,
+  };
+  const filled = Object.fromEntries(Object.entries(columns).filter(([, v]) => v));
+
+  return {
+    ...((offer.specs ?? {}) as Record<string, string | number>),
+    ...filled,
+  };
+}
+
 async function sourceOneItem(item: string, quantity: number, countries: string[]): Promise<SupplierQuote[]> {
   const searchQuery = sql`plainto_tsquery('english', ${item})`;
   // Match on the listing TITLE only. Descriptions often say "for Raspberry Pi 5" on accessories.
@@ -102,7 +120,10 @@ async function sourceOneItem(item: string, quantity: number, countries: string[]
         supplierId: offer.supplierId,
         supplierRegion: supplierRegion ?? null,
         supplierCountry: supplierCountry ?? null,
-        offerItem: offer.item, // what the supplier actually listed, so the buyer can verify the match
+        offerItem: offer.item,
+        specs: offerSpecs(offer),
+        category: offer.category ?? null,
+        subcategory: offer.subcategory ?? null, // what the supplier actually listed, so the buyer can verify the match
         unitPrice: Number(offer.unitPrice),
         currency: offer.currency,
         quantityAvailable: offer.quantityAvailable,
