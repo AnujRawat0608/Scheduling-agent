@@ -15,23 +15,35 @@ function todayIso() {
 export type RfqFormValues = Omit<RfqRequestInput, "lineItemIndex" | "supplierId" | "offerItem">;
 
 export function RfqFormModal({
-  q, item, defaultQty, defaultDate, sending, error, onSubmit, onClose,
+  q, item, defaultQty, qtyStated, defaultDate, sending, error, onSubmit, onClose,
 }: {
   q: QuoteScore;
   item: string;
   defaultQty: number;
+  qtyStated: boolean;
   defaultDate?: string;
   sending: boolean;
   error: string | null;
   onSubmit: (v: RfqFormValues) => void;
   onClose: () => void;
 }) {
-  const [qty, setQty] = useState(String(defaultQty));
+  // If the buyer never gave a quantity, don't pre-fill "1": make them choose.
+  const [qty, setQty] = useState(qtyStated ? String(defaultQty) : "");
   const [date, setDate] = useState(defaultDate ?? "");
   const [target, setTarget] = useState("");
   const [max, setMax] = useState("");
-  const [reasons, setReasons] = useState<string[]>([]);
-  const [notes, setNotes] = useState("");
+
+  // Pre-fill the reason and a note when the request doesn't fit the supplier's MOQ or stock.
+  const belowMoq = qtyStated && q.meetsMoq === false;
+  const lowStock = qtyStated && q.meetsStock === false;
+  const [reasons, setReasons] = useState<string[]>(belowMoq ? ["Below MOQ"] : []);
+  const [notes, setNotes] = useState(
+    belowMoq
+      ? `We need ${defaultQty} units, but your minimum order is ${q.moq}. Can you accommodate a smaller quantity, or tell us what's possible?`
+      : lowStock
+        ? `We need ${defaultQty} units and your listing shows ${q.quantityAvailable}. Can you supply the full quantity, or in batches?`
+        : ""
+  );
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,7 +95,13 @@ export function RfqFormModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className={label}>Quantity</label>
-              <input className={input} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
+              <input
+                className={input}
+                inputMode="numeric"
+                placeholder="How many units?"
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+              />
             </div>
             <div>
               <label className={label}>Need by</label>

@@ -4,7 +4,10 @@ import { formatISO } from "date-fns";
 
 const LineItemSchema = z.object({
   item: z.string().describe("The product or part being requested, e.g. 'Raspberry Pi 5'"),
-  quantity: z.number().describe("Number of units requested for this item"),
+  quantity: z
+    .number()
+    .nullable()
+    .describe("Number of units requested for this item. null if the text does not state one. Never guess."),
   specifications: z
     .string()
     .nullable()
@@ -28,7 +31,7 @@ const llm = new ChatGroq({
 
 export async function extractProcurementRequest(text: string) {
   const today = formatISO(new Date());
-  return llm.invoke([
+  const result = await llm.invoke([
     {
       role: "system",
       content: `Extract a structured procurement request from the text. There may be multiple distinct items requested — return each as a separate line item, never merged. Today's date is ${today} — resolve relative dates against it.
@@ -36,8 +39,20 @@ export async function extractProcurementRequest(text: string) {
 Quantity rules when multiple items are requested:
 - If each item has its own stated quantity (e.g. "50 Raspberry Pi and 10 Integrated Systems"), use each item's own number.
 - If a single quantity is stated up front and applies grammatically to a list of items (e.g. "50 units of Raspberry Pi and Integrated System", "we need 50 of X and Y"), apply that same quantity to every item in the list — do not default the later items to 1.
-- Only use a quantity of 1 for an item if the text gives no usable quantity for it at all, and no shared quantity applies.`,
+- If the text gives no quantity for an item, and no shared quantity applies, set quantity to null. Never use 1 as a placeholder. Only use 1 if the text actually says one unit ("a", "one", "1 unit").`,
     },
     { role: "user", content: text },
   ]);
+
+  return {
+    ...result,
+    lineItems: result.lineItems.map((li) => {
+      const stated = typeof li.quantity === "number" && Number.isFinite(li.quantity) && li.quantity >= 1;
+      return {
+        ...li,
+        quantity: stated ? Math.floor(li.quantity!) : 1, // downstream still gets a number
+        quantityStated: stated,                          // the real signal
+      };
+    }),
+  };
 }

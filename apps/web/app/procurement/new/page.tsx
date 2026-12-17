@@ -368,7 +368,7 @@ function NewProcurementInner() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["procurement", activeTaskId] }),
   });
   // The RFQ form that is currently open (null = closed).
-  const [rfqForm, setRfqForm] = useState<{ q: QuoteScore; i: number; item: string; qty: number } | null>(null);
+  const [rfqForm, setRfqForm] = useState<{ q: QuoteScore; i: number; item: string; qty: number; stated: boolean } | null>(null);
 
   async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.target;
@@ -901,8 +901,15 @@ function NewProcurementInner() {
                   <div key={i} className="space-y-2">
                     <p className="text-xs font-semibold text-neutral-800">
                       {liq.lineItem.item}{" "}
-                      <span className="font-normal text-neutral-400">× {liq.lineItem.quantity}</span>
+                      {liq.lineItem.quantityStated !== false && (
+                        <span className="font-normal text-neutral-400">× {liq.lineItem.quantity}</span>
+                      )}
                     </p>
+                    {liq.lineItem.quantityStated === false && registeredQuotes.length > 0 && (
+                      <p className="text-[11px] text-neutral-500">
+                        Prices shown per unit. Add a quantity (e.g. "50 units of {liq.lineItem.item}") for exact totals and MOQ checks.
+                      </p>
+                    )}
 
                     {liq.webReply && <WebReplyCard reply={liq.webReply} lineItem={liq.lineItem} />}
 
@@ -959,6 +966,10 @@ function NewProcurementInner() {
                                     q.totalCost > cheapestTotal * OUTLIER_MULTIPLE;
 
                                   const isRecommended = isRecommendedOffer(liq.lineItem.item, q);
+
+                                  const belowMoq = q.meetsMoq === false;
+                                  const lowStock = q.meetsStock === false;
+                                  const cannotOrder = belowMoq || lowStock;
 
                                   // The RFQ already sent to this supplier for this BOM line, if any.
                                   const rfq = state.rfqResults?.find(
@@ -1045,6 +1056,22 @@ function NewProcurementInner() {
                                               className="inline-flex rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700"
                                             >
                                               Price looks unusual
+                                            </span>
+                                          )}
+                                          {belowMoq && (
+                                            <span
+                                              title={`This supplier's minimum order is ${q.moq}. You can still send an RFQ to ask if they can accommodate ${liq.lineItem.quantity}.`}
+                                              className="inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+                                            >
+                                              Min. order {q.moq}
+                                            </span>
+                                          )}
+                                          {lowStock && (
+                                            <span
+                                              title="This supplier has less stock than you need. An RFQ can confirm what they can supply."
+                                              className="inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+                                            >
+                                              Only {q.quantityAvailable} in stock
                                             </span>
                                           )}
                                           {/* Only elevated/critical routes are flagged, so problems stand out */}
@@ -1152,7 +1179,9 @@ function NewProcurementInner() {
                                             <>
                                               <button
                                                 onClick={() => addToCart(q, i, liq.lineItem.item, liq.lineItem.quantity)}
-                                                className="whitespace-nowrap rounded-md bg-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#EA580C]/90"
+                                                disabled={cannotOrder}
+                                                title={cannotOrder ? "Below this supplier's minimum order or stock. Send an RFQ instead." : undefined}
+                                                className="whitespace-nowrap rounded-md bg-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#EA580C]/90 disabled:cursor-not-allowed disabled:opacity-40"
                                               >
                                                 {q.supplierId && cart[cartKey(q.supplierId, i)] ? "In cart ✓" : "Add to cart"}
                                               </button>
@@ -1163,10 +1192,20 @@ function NewProcurementInner() {
                                                 <button
                                                   onClick={() => {
                                                     if (isOutlier && !window.confirm("This price is much higher than the cheapest option. Request a quote anyway?")) return;
-                                                    setRfqForm({ q, i, item: liq.lineItem.item, qty: liq.lineItem.quantity });
+                                                    setRfqForm({
+                                                      q,
+                                                      i,
+                                                      item: liq.lineItem.item,
+                                                      qty: liq.lineItem.quantity,
+                                                      stated: liq.lineItem.quantityStated !== false,
+                                                    });
                                                   }}
                                                   disabled={sendRfq.isPending}
-                                                  className="whitespace-nowrap rounded-md border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C] transition hover:bg-[#EA580C]/10 disabled:opacity-40"
+                                                  className={`whitespace-nowrap rounded-md px-3 py-1.5 text-[11px] font-medium transition disabled:opacity-40 ${
+                                                    cannotOrder
+                                                      ? "bg-[#EA580C] text-white hover:bg-[#EA580C]/90"
+                                                      : "border border-[#EA580C] text-[#EA580C] hover:bg-[#EA580C]/10"
+                                                  }`}
                                                 >
                                                   {isSendingThis ? "Sending…" : rfq?.status === "failed" ? "Retry RFQ" : "Send RFQ"}
                                                 </button>
@@ -1201,6 +1240,7 @@ function NewProcurementInner() {
                             quotes={registeredQuotes}
                             item={liq.lineItem.item}
                             quantity={liq.lineItem.quantity}
+                            quantityStated={liq.lineItem.quantityStated !== false}
                             show={money}
                             isRecommended={(q) => isRecommendedOffer(liq.lineItem.item, q)}
                           />
@@ -1397,6 +1437,7 @@ function NewProcurementInner() {
           q={rfqForm.q}
           item={rfqForm.item}
           defaultQty={rfqForm.qty}
+          qtyStated={rfqForm.stated}
           defaultDate={state?.request?.requiredBy}
           sending={sendRfq.isPending}
           error={sendRfq.isError ? (sendRfq.error as Error).message : null}

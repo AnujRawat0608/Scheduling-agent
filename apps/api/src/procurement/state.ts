@@ -5,6 +5,8 @@ export interface LineItem {
   item: string;
   quantity: number;
   specifications?: string;
+  quantityStated?: boolean;
+  
 }
 
 
@@ -85,6 +87,8 @@ export interface QuoteScore extends SupplierQuote {
   isBest: boolean;
   rationale: string;
   meetsDeadline?: boolean;
+  meetsMoq?: boolean;         // false = below the supplier's minimum order
+meetsStock?: boolean;       // false = supplier has less than the quantity needed
 }
 
 export interface WebReplyOption {

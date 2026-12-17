@@ -31,11 +31,13 @@ function trustInfo(t?: Trust) {
 }
 
 export function SupplierAnalysis({
-  quotes, item, quantity, show, isRecommended,
+  quotes, item, quantity, quantityStated, show, isRecommended,
 }: {
   quotes: Quote[];
   item: string;
   quantity: number;
+  /** False when the buyer gave no quantity (quantity is then a placeholder). Defaults to true. */
+  quantityStated?: boolean;
   show: (amount: number, from: string) => string;
   isRecommended: (q: QuoteScore) => boolean;
 }) {
@@ -54,9 +56,12 @@ export function SupplierAnalysis({
     const problems: string[] = [];
     const notes: string[] = [];
     if (total === null) problems.push("no total");
-    if (q.quantityAvailable !== undefined && q.quantityAvailable < quantity) problems.push("not enough stock");
+    // Use the backend's flags, not a local comparison: when no quantity was stated the
+    // quantity is a placeholder, and the backend leaves these flags unset.
+    if (q.meetsStock === false) problems.push("not enough stock");
+    // Below MOQ is a problem (not a note) so the supplier can't be named the best offer.
+    if (q.meetsMoq === false) problems.push(`MOQ is ${q.moq}`);
     if (q.meetsDeadline === false) notes.push("misses deadline");
-    if (q.moq !== undefined && q.moq > quantity) notes.push(`MOQ is ${q.moq}`);
     if (q.shippingKnown === false) notes.push("shipping not quoted");
     const info = trustInfo(q.supplierId ? trust[q.supplierId] : undefined);
     return { q, total, problems, notes, info };
@@ -66,11 +71,11 @@ export function SupplierAnalysis({
   const eligible = rows.filter((r) => !r.problems.length).sort((a, b) => a.total! - b.total!);
   const [best, next] = eligible;
   const totals = rows.flatMap((r) => (r.total === null ? [] : [r.total]));
-  const suspicious = Math.max(...totals) > 5 * Math.min(...totals);
+  const suspicious = totals.length > 1 && Math.max(...totals) > 5 * Math.min(...totals);
 
   const points: string[] = [];
   if (!best) {
-    points.push("No offer passes the stock and pricing checks.");
+    points.push("No offer passes the stock, minimum order and pricing checks.");
   } else if (suspicious) {
     points.push(
       `Verdict: confirm ${best.q.supplierName}'s unit price of ${formatMoney(best.q.unitPrice, best.q.currency)} before ordering. Offers differ by more than 5x, so savings aren't shown.`,
@@ -117,7 +122,7 @@ export function SupplierAnalysis({
 
       const summary = wb.addWorksheet("Summary");
       summary.columns = [{ width: 120 }];
-      summary.addRow([`${item} x ${quantity}`]).font = { bold: true };
+      summary.addRow([quantityStated === false ? `${item} (per unit)` : `${item} x ${quantity}`]).font = { bold: true };
       points.forEach((p) => summary.addRow([p]));
 
       const sheet = wb.addWorksheet("Comparison");

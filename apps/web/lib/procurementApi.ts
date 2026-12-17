@@ -27,6 +27,7 @@ export interface LineItem {
   item: string;
   quantity: number;
   specifications?: string;
+  quantityStated?: boolean;   // NEW: false = the buyer never typed a quantity
 }
 export interface PricingBreakdown {
   supplierCurrency: string;
@@ -93,6 +94,8 @@ export interface QuoteScore extends SupplierQuote {
   isBest: boolean;
   rationale: string;
   meetsDeadline?: boolean;
+  meetsMoq?: boolean;         // NEW: false = below the supplier's minimum order
+  meetsStock?: boolean;       // NEW: false = supplier has less stock than needed
   flags?: string[];
 }
 export type SupplierLead = {

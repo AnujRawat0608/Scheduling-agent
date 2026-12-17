@@ -47,7 +47,12 @@ function scoreAllLineItems(
   opts: { daysUntilDeadline?: number; weights: (typeof WEIGHT_PRESETS)[Priority] }
 ): LineItemQuotes[] {
   return lineItemQuotes.map((liq) => {
-    const scoredQuotes = scoreQuotes(liq.quotes, liq.lineItem.quantity, rates, BUYER_CURRENCY, opts);
+    // CHANGED (Edit 1): pass whether the buyer actually typed a quantity.
+    // `!== false` means older tasks with no flag behave exactly as before.
+    const scoredQuotes = scoreQuotes(liq.quotes, liq.lineItem.quantity, rates, BUYER_CURRENCY, {
+      ...opts,
+      quantityStated: liq.lineItem.quantityStated !== false,
+    });
     // scoreQuotes already returns on-time quotes first, then by score. Do NOT re-sort by
     // score here, or a cheap late quote would jump back above an on-time one.
     // score -1 means "cannot fulfill / cannot price"; 0 is a valid (worst-ranked) quote.
@@ -69,15 +74,11 @@ function scoreAllLineItems(
 }
 
 /**
- * For one item, the best viable quote per supplier (supplier -> its best quote for this item).
- * Only VERIFIED quotes are eligible: web quotes are never part of a plan, because plans can be
- * approved and turned into orders.
- */
-/**
  * For one item, the best viable VERIFIED quotes, up to MAX_LISTINGS_PER_SUPPLIER per supplier.
  * Each listing is its own candidate, so a supplier with several listings of the same product
  * gets a plan for each one and every row in the buyer's table can be approved.
  * Web quotes are never part of a plan, because plans can be approved and turned into orders.
+ * Quotes below the supplier's MOQ or stock are shown in the table but never put in a plan.
  */
 function candidatesFor(liq: LineItemQuotes): Map<string, QuoteScore> {
   const result = new Map<string, QuoteScore>();
@@ -87,6 +88,8 @@ function candidatesFor(liq: LineItemQuotes): Map<string, QuoteScore> {
   for (const q of liq.scoredQuotes) {
     if (q.score < 0) continue; // only skip unfulfillable quotes (-1), not a valid score of 0
     if (!isVerifiedQuote(q)) continue;
+    // CHANGED (Edit 2): visible in the table, but not orderable, so never part of a plan.
+    if (q.meetsMoq === false || q.meetsStock === false) continue;
 
     const supplierKey = q.supplierId ?? q.supplierName;
     const used = perSupplier.get(supplierKey) ?? 0;
@@ -274,8 +277,9 @@ export async function compareQuotes(state: ProcurementStateType) {
 
   const { plans, capped } = buildAllPlans(scored);
 
-  // Quotes or leads exist but none are from registered suppliers (web-only results). There is nothing
-  // to approve, so finish here: the buyer reviews the web results and requests quotes directly.
+  // Quotes or leads exist but none can go into a plan (web-only results, or every registered
+  // quote is below MOQ/stock). There is nothing to approve, so finish here: the buyer reviews
+  // the results and requests quotes directly.
   if (plans.length === 0) {
     return {
       lineItemQuotes: scored,

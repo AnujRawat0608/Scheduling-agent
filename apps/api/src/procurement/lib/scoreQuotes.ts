@@ -19,58 +19,56 @@ export function scoreQuotes(
   quantity: number,
   rates: RateTable,
   buyerCurrency = "INR",
-  opts: { daysUntilDeadline?: number; weights?: Weights } = {}
+  opts: { daysUntilDeadline?: number; weights?: Weights; quantityStated?: boolean } = {}
 ): QuoteScore[] {
   const weights = opts.weights ?? WEIGHT_PRESETS.balanced;
   const { daysUntilDeadline } = opts;
+  // If the buyer never typed a quantity, MOQ and stock are shown as info, never judged.
+  const quantityStated = opts.quantityStated ?? true;
 
   const prepared = quotes.map((q) => {
     try {
       const pricing = priceQuote(q, quantity, rates, buyerCurrency);
       // Web pages rarely state stock or MOQ. "Unknown" must not be treated as "none".
-      const stockOk = q.stockKnown === false || q.quantityAvailable >= quantity;
-      const moqOk = q.moqKnown === false || quantity >= q.moq;
-      return { q, pricing, stockOk, moqOk, error: null as string | null };
+      const meetsStock = !quantityStated || q.stockKnown === false || q.quantityAvailable >= quantity;
+      const meetsMoq = !quantityStated || q.moqKnown === false || quantity >= q.moq;
+      return { q, pricing, meetsStock, meetsMoq, error: null as string | null };
     } catch (err) {
-      return { q, pricing: null, stockOk: false, moqOk: false, error: (err as Error).message };
+      return { q, pricing: null, meetsStock: false, meetsMoq: false, error: (err as Error).message };
     }
   });
 
-  const qualifying = prepared.filter((p) => p.stockOk && p.moqOk && p.pricing);
-
+  // Only a quote that cannot be priced is "unusable" (score -1). MOQ/stock shortfalls stay visible.
   const unscored = (p: (typeof prepared)[number]): QuoteScore => ({
     ...p.q,
-    totalCost: p.pricing?.converted.total ?? null, // not 0
+    totalCost: null,
     buyerCurrency,
-    pricing: p.pricing,
+    pricing: null,
     score: -1,
     isBest: false,
-    rationale: p.error
-      ? `Cannot price this quote: ${p.error}`
-      : !p.stockOk
-        ? `Only ${p.q.quantityAvailable} in stock (need ${quantity})`
-        : `Minimum order is ${p.q.moq} (need ${quantity})`,
+    rationale: `Cannot price this quote: ${p.error ?? "unknown error"}`,
   });
 
-  if (qualifying.length === 0) return prepared.map(unscored);
+  const priceable = prepared.filter((p) => p.pricing);
+  if (priceable.length === 0) return prepared.map(unscored);
 
-  // Baselines come from VERIFIED quotes, so one wrong scraped price can't become "the cheapest"
-  // and drag every real supplier's score down. With no verified quotes, use everything.
-  const verifiedQualifying = qualifying.filter((p) => isVerifiedQuote(p.q));
-  const baseline = verifiedQualifying.length > 0 ? verifiedQualifying : qualifying;
+  // Baselines: prefer quotes the buyer could actually order, then verified ones.
+  // A below-MOQ price must not become "the cheapest" for everyone else.
+  const orderable = priceable.filter((p) => p.meetsStock && p.meetsMoq);
+  const pool = orderable.length > 0 ? orderable : priceable;
+  const verifiedPool = pool.filter((p) => isVerifiedQuote(p.q));
+  const baseline = verifiedPool.length > 0 ? verifiedPool : pool;
   const minPrice = Math.min(...baseline.map((p) => p.pricing!.converted.total));
   const minLead = Math.min(...baseline.map((p) => p.q.leadTimeDays));
 
   const scored = prepared.map((p): QuoteScore => {
-    if (!p.stockOk || !p.moqOk || !p.pricing) return unscored(p);
+    if (!p.pricing) return unscored(p);
 
     const verified = isVerifiedQuote(p.q);
     const total = p.pricing.converted.total;
     const lead = p.q.leadTimeDays;
     const meetsDeadline = daysUntilDeadline == null || lead <= daysUntilDeadline;
 
-    // Ratios against the best option: cheapest = 1, twice the price = 0.5.
-    // Clamped to 1 so a quote beating the baseline can't score above a perfect match.
     const priceScore = total > 0 ? Math.min(1, minPrice / total) : 1;
     const leadScore = Math.min(1, (minLead + 1) / (lead + 1));
     const trust = verified ? 1 : UNVERIFIED_TRUST * (p.q.confidence ?? DEFAULT_CONFIDENCE);
@@ -91,6 +89,8 @@ export function scoreQuotes(
             : `arrives ${slack}d before deadline`
       );
     }
+    if (!p.meetsMoq) parts.push(`min. order ${p.q.moq} (you need ${quantity})`);
+    if (!p.meetsStock) parts.push(`only ${p.q.quantityAvailable} in stock (you need ${quantity})`);
     if (!verified) {
       parts.push(
         `unverified ${p.q.source} quote (${Math.round((p.q.confidence ?? DEFAULT_CONFIDENCE) * 100)}% confidence), confirm with the supplier`
@@ -108,17 +108,22 @@ export function scoreQuotes(
       pricing: p.pricing,
       score,
       meetsDeadline,
+      meetsMoq: p.meetsMoq,
+      meetsStock: p.meetsStock,
       isBest: false,
       rationale: parts.join(" · "),
     };
   });
 
-  // 1) usable quotes before unusable ones, 2) on-time before late, 3) higher score,
-  // 4) ties: lower price, then faster.
+  // 1) priced before unpriced, 2) orderable (MOQ + stock ok) before not, 3) on-time before late,
+  // 4) higher score, 5) ties: lower price, then faster.
+  const canOrder = (s: QuoteScore) => s.meetsMoq !== false && s.meetsStock !== false;
   scored.sort((a, b) => {
     const aValid = a.score >= 0;
     const bValid = b.score >= 0;
     if (aValid !== bValid) return aValid ? -1 : 1;
+
+    if (canOrder(a) !== canOrder(b)) return canOrder(a) ? -1 : 1;
 
     const aOn = a.meetsDeadline !== false;
     const bOn = b.meetsDeadline !== false;
@@ -128,8 +133,10 @@ export function scoreQuotes(
     return (a.totalCost ?? Infinity) - (b.totalCost ?? Infinity) || a.leadTimeDays - b.leadTimeDays;
   });
 
-  // Only a verified, on-time quote can be "best" (best quotes feed plans and orders).
-  const best = scored.find((s) => s.score >= 0 && isVerifiedQuote(s) && (s.meetsDeadline ?? true));
+  // Only a verified, on-time, orderable quote can be "best" (best quotes feed plans and orders).
+  const best = scored.find(
+    (s) => s.score >= 0 && isVerifiedQuote(s) && (s.meetsDeadline ?? true) && canOrder(s)
+  );
   if (best) best.isBest = true;
   return scored;
 }
