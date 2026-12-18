@@ -14,6 +14,8 @@ const SUPPLIER_LOGIN_HREF = "/suppliers/login";
 const CAL_LINK = "https://cal.com/anuj-rawat-vfzyzd/30min";
 const LINKEDIN_HREF = "https://www.linkedin.com/company/metiiss/";
 const X_HREF = "https://x.com/AnujRawat296334";
+const FORM_URL =
+  "https://docs.google.com/forms/d/e/1FAIpQLSc5UMY-st6XSTdxu31UR7opwgOsyNTLii7h2q0B_aPzZ29bXA/viewform";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -69,6 +71,7 @@ const NAV: NavGroup[] = [
     group: "More",
     items: [
       { id: "suppliers", label: "For suppliers" },
+      { id: "interest", label: "Tell us your needs" },
       { id: "pilot", label: "Free pilot" },
     ],
   },
@@ -556,6 +559,7 @@ export default function Home() {
             <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
               <BookCallButton>Book a walkthrough</BookCallButton>
               <TextLink href={TRY_LIVE_HREF}>Or try it free, no login</TextLink>
+              <TextLink href="#interest">Or tell us what you source</TextLink>
             </div>
             <p className="mt-4 text-[13px] text-white/45">
               20 minutes with the founder. A few free pilot spots are open.
@@ -635,6 +639,30 @@ export default function Home() {
                 Supplier log in
               </Cta>
             </div>
+          </Section>
+
+          {/* INTEREST FORM */}
+          <Section id="interest">
+            <Eyebrow>Know more</Eyebrow>
+            <H2>Tell us what you source. We will build around it.</H2>
+            <div className="mb-8">
+              <Body>
+                Share the parts you struggle to source and the features you wish you had. It takes
+                about two minutes, and I will get in touch to schedule a call.
+              </Body>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+              <a
+                href={FORM_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`metis-primary inline-block rounded-sm px-5 py-3 text-[13px] font-medium uppercase tracking-[0.08em] ${focusRing}`}
+                style={{ ...mono, backgroundColor: "#ffffff", color: "#000000" }}
+              >
+                Fill the form (2 minutes)
+              </a>
+            </div>
+            <p className="mt-4 text-[13px] text-white/45">Opens in a new tab.</p>
           </Section>
 
           {/* PILOT */}
