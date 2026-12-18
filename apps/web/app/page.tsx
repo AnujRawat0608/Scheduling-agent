@@ -43,6 +43,7 @@ const NAV: NavGroup[] = [
     items: [
       { id: "problem", label: "The problem" },
       { id: "approach", label: "The approach" },
+      { id: "features", label: "What Metis tracks" },
     ],
   },
   {
@@ -408,6 +409,55 @@ const STEPS: Step[] = [
   },
 ];
 
+/* ---------- what Metis tracks ----------
+   Keep each status honest: change "In development" to "Live" only when it works for real users. */
+
+type FeatureStatus = "Live" | "In development" | "Planned";
+
+const FEATURES: { title: string; body: string; status: FeatureStatus }[] = [
+  {
+    title: "Total landed cost",
+    body: "See the unit price plus shipping, tax and duty, with quantity price breaks, so you compare what you will actually pay.",
+    status: "In development",
+  },
+  {
+    title: "Realistic delivery windows",
+    body: "A delivery range covering production, dispatch, transit and customs, instead of one optimistic date.",
+    status: "In development",
+  },
+  {
+    title: "Supplier verification",
+    body: "Each supplier shows what has been checked, such as registration, certificates of conformance and traceability documents. Unverified web offers are marked.",
+    status: "In development",
+  },
+  {
+    title: "RFQ responsiveness",
+    body: "See how quickly each supplier replies to quotes, so slow responders are visible before you depend on them.",
+    status: "In development",
+  },
+  {
+    title: "Shortage and delay alerts",
+    body: "Early warning on part shortages and supplier delays, so they are flagged before they become emergencies.",
+    status: "Planned",
+  },
+  {
+    title: "Nearby suppliers",
+    body: "Best-fit suppliers close to you, ranked by capability first and distance second, to cut shipping time, cost and customs friction.",
+    status: "Planned",
+  },
+  {
+    title: "Demand forecasting",
+    body: "Use your sales history to see when products sell, and which components you will need to build them.",
+    status: "Planned",
+  },
+];
+
+const STATUS_TONE: Record<FeatureStatus, Tone> = {
+  Live: "good",
+  "In development": "warn",
+  Planned: "muted",
+};
+
 export default function Home() {
   // Initialise the Cal.com popup once; every BookCallButton on the page picks it up.
   useEffect(() => {
@@ -450,6 +500,12 @@ export default function Home() {
                 How it works
               </a>
               <a
+                href="#features"
+                className={`rounded transition-colors hover:text-white ${focusRing}`}
+              >
+                What Metis tracks
+              </a>
+              <a
                 href="#suppliers"
                 className={`rounded transition-colors hover:text-white ${focusRing}`}
               >
@@ -485,10 +541,17 @@ export default function Home() {
             <h1 className="mb-8 max-w-[900px] text-[40px] font-light leading-[1.1] tracking-[-0.02em] md:text-[64px]">
               Sourcing for physical parts, ready for your approval.
             </h1>
-            <p className="mb-10 max-w-[900px] text-[20px] font-light leading-[1.6] text-white/60 md:text-[24px]">
+            <p className="mb-6 max-w-[900px] text-[20px] font-light leading-[1.6] text-white/60 md:text-[24px]">
               Describe the part, the quantity and the date. Metis searches registered suppliers and the
               public web, compares them on price, lead time and your deadline, and checks the
               shipping route for disruption. Nothing goes out until you approve.
+            </p>
+            <p
+              className="mb-10 max-w-[900px] text-[13px] leading-[1.8] text-white/50"
+              style={mono}
+            >
+              Landed cost · Delivery windows · Supplier verification · RFQ speed · Shortage alerts ·
+              Nearby suppliers
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
               <BookCallButton>Book a walkthrough</BookCallButton>
@@ -516,6 +579,32 @@ export default function Home() {
               You describe the part once. Metis finds suppliers, builds one comparison, checks the
               route, and stops for your approval before any RFQ is sent.
             </Body>
+          </Section>
+
+          {/* WHAT METIS TRACKS */}
+          <Section id="features">
+            <Eyebrow>What Metis tracks</Eyebrow>
+            <H2>Not just the unit price. The full picture of what you will pay and when it arrives.</H2>
+            <div className="mb-10">
+              <Body>
+                Metis is being built around the questions procurement teams actually ask. Each
+                capability is labelled with where it stands today.
+              </Body>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {FEATURES.map((f) => (
+                <div
+                  key={f.title}
+                  className="rounded-md border border-white/10 bg-white/[0.03] p-5"
+                >
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <h3 className="text-[16px] font-medium text-white">{f.title}</h3>
+                    <Pill tone={STATUS_TONE[f.status]}>{f.status}</Pill>
+                  </div>
+                  <p className="text-[14px] leading-[1.6] text-white/60">{f.body}</p>
+                </div>
+              ))}
+            </div>
           </Section>
 
           {/* NUMBERED STORY: a real sequence, so the numbers stay */}
@@ -581,6 +670,11 @@ export default function Home() {
                   <li>
                     <a href="#ask" className={`rounded hover:text-white ${focusRing}`}>
                       How it works
+                    </a>
+                  </li>
+                  <li>
+                    <a href="#features" className={`rounded hover:text-white ${focusRing}`}>
+                      What Metis tracks
                     </a>
                   </li>
                 </ul>
