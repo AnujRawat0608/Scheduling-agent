@@ -4,6 +4,7 @@ import { supplierOffers } from "../../db/supplyChainSchema.js";
 import { suppliers } from "../../db/suppliersSchema.js";
 import { fetchSimulatedSupplierQuotes } from "../lib/mockSupplierTool.js";
 import { countryVariants, applyCountryFilter } from "../lib/countryFilter.js";
+import { annotateProximity, norm, type NearbyScope, type BuyerLocation } from "../lib/nearbyFilter.js";
 import type { ProcurementStateType, SupplierQuote, LineItemQuotes } from "../state.js";
 
 const MAX_CANDIDATES = 50;
@@ -49,12 +50,6 @@ function matchTier(listingTitle: string, requestedItem: string): 0 | 1 | 2 {
   return 2;
 }
 
-/**
- * `countries` is the buyer's supplier-country filter. Empty = worldwide (no condition added).
- * The filter is part of the database query, so the MAX_CANDIDATES limit is spent on suppliers
- * in the selected countries and not on rows that would be thrown away afterwards.
- */
-
 function offerSpecs(offer: typeof supplierOffers.$inferSelect): SupplierQuote["specs"] {
   const months = offer.warrantyMonths;
   const columns = {
@@ -72,7 +67,20 @@ function offerSpecs(offer: typeof supplierOffers.$inferSelect): SupplierQuote["s
   };
 }
 
-async function sourceOneItem(item: string, quantity: number, countries: string[]): Promise<SupplierQuote[]> {
+/**
+ * `countries` is the buyer's supplier-country filter. Empty = worldwide (no condition added).
+ * `nearby` / `buyer` narrow the search to suppliers in the buyer's own state or city
+ * ("anywhere" = no condition added).
+ * Both filters are part of the database query, so the MAX_CANDIDATES limit is spent on suppliers
+ * that qualify and not on rows that would be thrown away afterwards.
+ */
+async function sourceOneItem(
+  item: string,
+  quantity: number,
+  countries: string[],
+  nearby: NearbyScope,
+  buyer?: BuyerLocation
+): Promise<SupplierQuote[]> {
   const searchQuery = sql`plainto_tsquery('english', ${item})`;
   // Match on the listing TITLE only. Descriptions often say "for Raspberry Pi 5" on accessories.
   const searchVector = sql`to_tsvector('english', ${supplierOffers.item})`;
@@ -88,17 +96,31 @@ async function sourceOneItem(item: string, quantity: number, countries: string[]
         )})`
       : undefined;
 
+  // Nearby: same country + same state, and for "city" the same city too.
+  // A supplier with no state/city on file never matches while this filter is on.
+  const nearbyCondition =
+    buyer && nearby !== "anywhere"
+      ? and(
+          sql`lower(trim(${suppliers.country})) in (${sql.join(
+            countryVariants([buyer.country]).map((v) => sql`${v}`), sql`, `)})`,
+          sql`lower(trim(${suppliers.state})) = ${norm(buyer.state)}`,
+          nearby === "city" ? sql`lower(trim(${suppliers.city})) = ${norm(buyer.city)}` : undefined
+        )
+      : undefined;
+
   const rows = await db
     .select({
       offer: supplierOffers,
       supplierRegion: suppliers.region,
       supplierCountry: suppliers.country,
+      supplierCity: suppliers.city, // new
+      supplierState: suppliers.state, // new
     })
     .from(supplierOffers)
     .leftJoin(suppliers, eq(supplierOffers.supplierId, suppliers.id))
     // TODO: also require the offer to be active / recently updated and the supplier to be
     // approved, once those columns exist (e.g. eq(supplierOffers.isActive, true)).
-    .where(and(sql`${searchVector} @@ ${searchQuery}`, countryCondition))
+    .where(and(sql`${searchVector} @@ ${searchQuery}`, countryCondition, nearbyCondition))
     .orderBy(sql`ts_rank(${searchVector}, ${searchQuery}) DESC`)
     .limit(MAX_CANDIDATES);
 
@@ -114,35 +136,42 @@ async function sourceOneItem(item: string, quantity: number, countries: string[]
 
   if (matches.length > 0) {
     // applyCountryFilter is a second check on top of the SQL condition (same rules, no-op when no country is selected).
-    return applyCountryFilter(
-      matches.map(({ offer, supplierRegion, supplierCountry }) => ({
-        supplierName: offer.supplierName,
-        supplierId: offer.supplierId,
-        supplierRegion: supplierRegion ?? null,
-        supplierCountry: supplierCountry ?? null,
-        offerItem: offer.item,
-        specs: offerSpecs(offer),
-        category: offer.category ?? null,
-        subcategory: offer.subcategory ?? null, // what the supplier actually listed, so the buyer can verify the match
-        unitPrice: Number(offer.unitPrice),
-        currency: offer.currency,
-        quantityAvailable: offer.quantityAvailable,
-        leadTimeDays: offer.leadTimeDays,
-        shippingCost: Number(offer.shippingCost),
-        moq: offer.moq,
-        taxType: offer.taxType,
-        taxRate: offer.taxRate == null ? null : Number(offer.taxRate),
-        taxInclusive: offer.taxInclusive,
-        // Catalog data is not a live reply. Use the offer's own last-updated time if you have one
-        // (e.g. offer.updatedAt.toISOString()); "now" would make old prices look fresh.
-        respondedAt: new Date().toISOString(),
-      })),
-      countries
+    // annotateProximity then tags each quote with how close the supplier is to the buyer.
+    return annotateProximity(
+      applyCountryFilter(
+        matches.map(({ offer, supplierRegion, supplierCountry, supplierCity, supplierState }) => ({
+          supplierName: offer.supplierName,
+          supplierId: offer.supplierId,
+          supplierRegion: supplierRegion ?? null,
+          supplierCountry: supplierCountry ?? null,
+          supplierCity: supplierCity ?? null,
+          supplierState: supplierState ?? null,
+          offerItem: offer.item,
+          specs: offerSpecs(offer),
+          category: offer.category ?? null,
+          subcategory: offer.subcategory ?? null, // what the supplier actually listed, so the buyer can verify the match
+          unitPrice: Number(offer.unitPrice),
+          currency: offer.currency,
+          quantityAvailable: offer.quantityAvailable,
+          leadTimeDays: offer.leadTimeDays,
+          shippingCost: Number(offer.shippingCost),
+          moq: offer.moq,
+          taxType: offer.taxType,
+          taxRate: offer.taxRate == null ? null : Number(offer.taxRate),
+          taxInclusive: offer.taxInclusive,
+          // Catalog data is not a live reply. Use the offer's own last-updated time if you have one
+          // (e.g. offer.updatedAt.toISOString()); "now" would make old prices look fresh.
+          respondedAt: new Date().toISOString(),
+        })),
+        countries
+      ),
+      buyer
     );
   }
 
-  // Simulated suppliers have no country, so they are never shown when a country filter is on.
-  if (!ALLOW_SIMULATED || countries.length > 0) return [];
+  // Simulated suppliers have no country or location, so they are never shown when a
+  // country or nearby filter is on.
+  if (!ALLOW_SIMULATED || countries.length > 0 || nearby !== "anywhere") return [];
 
   return fetchSimulatedSupplierQuotes(item, quantity).map((q) => ({
     ...q,
@@ -166,7 +195,9 @@ export async function contactSuppliers(state: ProcurementStateType) {
 
   const lineItemQuotes: LineItemQuotes[] = await Promise.all(
     request.lineItems.map(async (lineItem) => {
-      const quotes = useRegistered ? await sourceOneItem(lineItem.item, lineItem.quantity, countries) : [];
+      const quotes = useRegistered
+        ? await sourceOneItem(lineItem.item, lineItem.quantity, countries, request.nearby ?? "anywhere", request.buyerLocation)
+        : [];
       return {
         lineItem,
         quotes,

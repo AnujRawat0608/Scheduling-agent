@@ -13,6 +13,9 @@ import { requireProcurerAuth } from "../agent/lib/procurerAuth.js";
 import { normalizeCountry } from "../procurement/lib/countryFilter.js";
 import { claimGuestSearch, refundGuestSearch, blockGuests } from "../agent/lib/guestQuota.js";
 import { createAgentRfq } from "../procurement/lib/createAgentRfq.js";
+import type { NearbyScope, BuyerLocation } from "../procurement/lib/nearbyFilter.js";
+
+const NEARBY_SCOPES = ["anywhere", "state", "city"] as const;
 
 export const procurementRouter = Router();
 const graphPromise = buildProcurementGraph();
@@ -101,12 +104,13 @@ procurementRouter.post("/procurement", requireProcurerAuth, async (req, res) => 
   try {
     // NOTE: a destinationCountry in the body is deliberately ignored. The destination is
     // always the logged-in buyer's own country, read from their account below.
-    const { text, useRiskAnalysis, priority, sourceMode,countries: rawCountries } = req.body as {
+    const { text, useRiskAnalysis, priority, sourceMode, countries: rawCountries, nearby } = req.body as {
       text: string;
       useRiskAnalysis?: boolean;
       priority?: string;
       sourceMode?: string;
       countries?: unknown;
+      nearby?: string;
     };
 
     // Identity comes from the login token, never from the form.
@@ -131,10 +135,29 @@ procurementRouter.post("/procurement", requireProcurerAuth, async (req, res) => 
     }
 
     const parsedCountries = parseCountries(rawCountries);
-if ("error" in parsedCountries) {
-  return res.status(400).json({ error: parsedCountries.error });
-}
-const countries = parsedCountries.countries;
+    if ("error" in parsedCountries) {
+      return res.status(400).json({ error: parsedCountries.error });
+    }
+    const countries = parsedCountries.countries;
+
+    // Nearby filter: placed before claimGuestSearch so there's nothing to refund if it fails.
+    // The buyer's location always comes from their account, never from the request body.
+    const safeNearby: NearbyScope = NEARBY_SCOPES.find((n) => n === nearby) ?? "anywhere";
+    let buyerLocation: BuyerLocation | undefined;
+    if (safeNearby !== "anywhere") {
+      const [b] = await db
+        .select({ country: procurers.country, state: procurers.state, city: procurers.city, pincode: procurers.pincode })
+        .from(procurers)
+        .where(eq(procurers.id, req.procurer!.procurerId))
+        .limit(1);
+      if (!b?.city?.trim() || !b?.state?.trim() || !b?.country?.trim()) {
+        return res.status(400).json({ error: "Add your delivery location to use the Nearby filter." });
+      }
+      buyerLocation = {
+        country: b.country.trim(), state: b.state.trim(), city: b.city.trim(),
+        pincode: b.pincode ?? undefined,
+      };
+    }
 
     // Guests get one search per search type. Claimed atomically; normal accounts pass straight through.
     const claim = await claimGuestSearch(req.procurer!.procurerId, safeSourceMode);
@@ -152,7 +175,7 @@ const countries = parsedCountries.countries;
     const extracted = await extractProcurementRequest(text);
 
     // A deadline in the past would make every supplier "miss the deadline".
-       if (extracted.requiredBy && isPastDate(extracted.requiredBy)) {
+    if (extracted.requiredBy && isPastDate(extracted.requiredBy)) {
       if (claimedScope) await refundGuestSearch(req.procurer!.procurerId, claimedScope);
       return res.status(400).json({
         error: `The required-by date (${extracted.requiredBy}) is in the past. Please confirm the date you need the items by.`,
@@ -187,6 +210,8 @@ const countries = parsedCountries.countries;
       sourceMode: safeSourceMode,
       destinationCountry,
       countries,
+      nearby: safeNearby,
+      buyerLocation,
     };
 
     const threadId = randomUUID();
@@ -332,7 +357,7 @@ async function resumeInBackground(task: typeof procurementTasks.$inferSelect, de
 procurementRouter.post("/procurement/:id/approve", requireProcurerAuth, blockGuests, async (req, res) => {
   try {
     // Only the buyer who created the request can approve or reject it.
-        let task: typeof procurementTasks.$inferSelect | null;
+    let task: typeof procurementTasks.$inferSelect | null;
     try {
       task = await loadOwnedTask(req.params.id, req.procurer!.email);
     } catch {
@@ -355,11 +380,11 @@ procurementRouter.post("/procurement/:id/approve", requireProcurerAuth, blockGue
     if (!body.approved) {
       // Rejections are quick, so keep them synchronous as before.
       const decision: Decision = {
-  approved: false,
-  note: typeof body.note === "string" ? body.note.slice(0, 2000) : "",
-  // Only accept known categories; anything else is dropped, not stored.
-  category: REJECT_CATEGORIES.find((c) => c === body.category),
-};
+        approved: false,
+        note: typeof body.note === "string" ? body.note.slice(0, 2000) : "",
+        // Only accept known categories; anything else is dropped, not stored.
+        category: REJECT_CATEGORIES.find((c) => c === body.category),
+      };
       const result = await graph.invoke(new Command({ resume: decision }), {
         configurable: { thread_id: task.threadId },
       });

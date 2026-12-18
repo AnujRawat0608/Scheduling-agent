@@ -12,6 +12,7 @@ import {
   signProcurerToken,
   requireProcurerAuth,
 } from "../agent/lib/procurerAuth.js";
+import { pincodeDirectory } from "../db/pincodeSchema.js";
 
 export const procurerAuthRouter = Router();
 
@@ -31,7 +32,7 @@ const publicProcurer = (p: typeof procurers.$inferSelect) => ({
   city: p.city,
   state: p.state,
   pincode: p.pincode,
-   isGuest: p.isGuest,
+  isGuest: p.isGuest,
   guestUsedScopes: p.guestUsedScopes,
 });
 
@@ -65,11 +66,25 @@ function optionalText(value: unknown, max = 200): string | null {
   return trimmed ? trimmed.slice(0, max) : null;
 }
 
+/** Looks up district (used as "city") and state for a 6-digit pincode. Null if unknown. */
+async function lookupPincode(pincode: string | null) {
+  if (!pincode || !/^\d{6}$/.test(pincode)) return null;
+  const [place] = await db
+    .select()
+    .from(pincodeDirectory)
+    .where(eq(pincodeDirectory.pincode, pincode))
+    .limit(1);
+  return place ?? null;
+}
+
 /**
  * POST /api/procurer-auth/register
  * `country` is required and must be one of the names in lib/countries.ts. It is the buyer's
  * DELIVERY DESTINATION for the route risk check. Company details are saved too (the earlier
  * version of this route only stored email and password).
+ *
+ * City and state: for an Indian buyer with a valid pincode they come from the pincode table,
+ * so the spelling always matches supplier locations. Otherwise the typed values are kept.
  */
 procurerAuthRouter.post("/register", authLimiter, async (req, res) => {
   try {
@@ -91,6 +106,18 @@ procurerAuthRouter.post("/register", authLimiter, async (req, res) => {
       return res.status(400).json({ error: "Please select a valid country." });
     }
 
+    const pincode = optionalText(req.body?.pincode, 20);
+    let city = optionalText(req.body?.city, 100);
+    let state = optionalText(req.body?.state, 100);
+
+    if (String(country).trim().toLowerCase() === "india") {
+      const place = await lookupPincode(pincode);
+      if (place) {
+        city = place.district;
+        state = place.state;
+      }
+    }
+
     const [procurer] = await db
       .insert(procurers)
       .values({
@@ -102,9 +129,9 @@ procurerAuthRouter.post("/register", authLimiter, async (req, res) => {
         phone: optionalText(req.body?.phone, 40),
         gstNumber: optionalText(req.body?.gstNumber, 40),
         address: optionalText(req.body?.address, 300),
-        city: optionalText(req.body?.city, 100),
-        state: optionalText(req.body?.state, 100),
-        pincode: optionalText(req.body?.pincode, 20),
+        city,
+        state,
+        pincode,
       })
       .returning();
 
@@ -186,7 +213,7 @@ procurerAuthRouter.get("/me", requireProcurerAuth, async (req, res) => {
     .limit(1);
   if (!procurer) return res.status(401).json({ error: "Session no longer valid" });
 
-   // NEW: an expired guest is treated as logged out.
+  // An expired guest is treated as logged out.
   if (procurer.isGuest && procurer.guestExpiresAt && procurer.guestExpiresAt.getTime() < Date.now()) {
     return res.status(401).json({ error: "Your trial has ended" });
   }
@@ -194,11 +221,10 @@ procurerAuthRouter.get("/me", requireProcurerAuth, async (req, res) => {
   res.json({ procurer: publicProcurer(procurer) });
 });
 
-
 /**
  * PATCH /api/procurer-auth/me
  * Lets an existing buyer (registered before country was collected) set or change their
- * country. Only `country` can be changed here.
+ * country. Only `country` can be changed here. Location has its own route below.
  */
 procurerAuthRouter.patch("/me", requireProcurerAuth, async (req, res) => {
   try {
@@ -214,6 +240,51 @@ procurerAuthRouter.patch("/me", requireProcurerAuth, async (req, res) => {
       .returning();
 
     if (!procurer) return res.status(401).json({ error: "Session no longer valid" });
+    res.json({ procurer: publicProcurer(procurer) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Something went wrong. Please try again." });
+  }
+});
+
+/**
+ * PUT /api/procurer-auth/me/location
+ * Body: { pincode }. City and state are looked up on the server, never typed by the buyer.
+ * Country is not required. It is only filled in (as India) when empty, because a pincode that
+ * resolves in the Indian directory proves the delivery address is in India.
+ */
+procurerAuthRouter.put("/me/location", requireProcurerAuth, async (req, res) => {
+  try {
+    const pincode = typeof req.body?.pincode === "string" ? req.body.pincode.trim() : "";
+    if (!/^\d{6}$/.test(pincode)) {
+      return res.status(400).json({ error: "Enter a valid 6-digit pincode." });
+    }
+
+    const [me] = await db
+      .select()
+      .from(procurers)
+      .where(eq(procurers.id, req.procurer!.procurerId))
+      .limit(1);
+    if (!me) return res.status(401).json({ error: "Session no longer valid" });
+
+    if (me.country && me.country.trim().toLowerCase() !== "india") {
+      return res.status(400).json({ error: "Pincode lookup currently supports India only." });
+    }
+
+    const place = await lookupPincode(pincode);
+    if (!place) return res.status(404).json({ error: "We couldn't find that pincode." });
+
+    const [procurer] = await db
+      .update(procurers)
+      .set({
+        pincode,
+        city: place.district,
+        state: place.state,
+        ...(me.country ? {} : { country: "India" }),
+      })
+      .where(eq(procurers.id, me.id))
+      .returning();
+
     res.json({ procurer: publicProcurer(procurer) });
   } catch (err) {
     console.error(err);

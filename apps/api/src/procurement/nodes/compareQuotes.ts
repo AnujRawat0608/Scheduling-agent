@@ -11,6 +11,7 @@ import type {
 } from "../state.js";
 import { logPriceObservations } from "../../db/logPriceObservations.js";
 import { applyCountryFilter } from "../lib/countryFilter.js";
+import { applyNearbyFilter } from "../lib/nearbyFilter.js";
 
 
 const MAX_COMBINATIONS = 5000; // safety cap — see note below buildAllPlans
@@ -241,17 +242,16 @@ export async function compareQuotes(state: ProcurementStateType) {
   const requested = state.request?.priority as Priority | undefined;
   const weights = (requested && WEIGHT_PRESETS[requested]) || WEIGHT_PRESETS.balanced;
 
-  // Last line of defence: nothing from outside the selected countries can reach scoring, plans or RFQs,
-  // whichever path it came from. No countries selected = untouched.
+  // Last line of defence: nothing from outside the selected countries, or outside the buyer's
+  // chosen nearby scope, can reach scoring, plans or RFQs, whichever path it came from.
+  // Both filters return the list untouched when no filter is on.
   const countries = state.request?.countries ?? [];
-  const lineItemQuotes: LineItemQuotes[] =
-    countries.length === 0
-      ? state.lineItemQuotes
-      : state.lineItemQuotes.map((liq) => ({
-          ...liq,
-          quotes: applyCountryFilter(liq.quotes, countries),
-          leads: liq.leads ? applyCountryFilter(liq.leads, countries) : liq.leads,
-        }));
+  const nearby = state.request?.nearby ?? "anywhere";
+  const lineItemQuotes: LineItemQuotes[] = state.lineItemQuotes.map((liq) => ({
+    ...liq,
+    quotes: applyNearbyFilter(applyCountryFilter(liq.quotes, countries), nearby),
+    leads: liq.leads ? applyCountryFilter(liq.leads, countries) : liq.leads,
+  }));
 
   const scored = scoreAllLineItems(lineItemQuotes, rates, { daysUntilDeadline, weights });
   void logPriceObservations(state.taskId, scored.map((l) => ({ ...l, scoredQuotes: l.scoredQuotes.filter(isVerifiedQuote) }))); // fire-and-forget, never throws
@@ -262,7 +262,9 @@ export async function compareQuotes(state: ProcurementStateType) {
 
   if (!anyMatch) {
     const mode = state.request?.sourceMode ?? "registered";
-    const where = countries.length > 0 ? ` in ${countries.join(", ")}` : "";
+    const where = nearby !== "anywhere"
+      ? ` in your ${nearby}`
+      : countries.length > 0 ? ` in ${countries.join(", ")}` : "";
     return {
       lineItemQuotes: scored,
       recommendedPlan: null,

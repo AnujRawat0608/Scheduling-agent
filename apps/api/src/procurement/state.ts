@@ -1,4 +1,5 @@
 import { Annotation } from "@langchain/langgraph";
+import type { NearbyScope, Proximity, BuyerLocation } from "./lib/nearbyFilter.js";
 
 
 export interface LineItem {
@@ -36,6 +37,10 @@ export interface SupplierQuote {
   offerItem?: string;         // the product title the supplier actually listed
   simulated?: boolean;        // true = invented fallback quote, not a real offer
   respondedAt: string;
+  supplierCity?: string | null;
+supplierState?: string | null;
+proximity?: Proximity | null;
+estTransitDays?: number;
 
 
   // ── Web / catalog quotes (all optional: registered quotes never set these) ──
@@ -156,6 +161,8 @@ export interface ProcurementRequest {
   sourceMode?: SourceMode;  // undefined = "registered"
   destinationCountry?: string; // NEW: buyer's delivery country, set from the form or buyer profile (not parsed from the prompt)
   countries?: string[]; // canonical names, e.g. ["India", "United States"]. Empty or missing = worldwide.
+  nearby?: NearbyScope;
+buyerLocation?: BuyerLocation; // only set when nearby is "state" or "city"
 }
 
 /** Result of creating/sending the RFQ to one supplier after the plan was approved. */

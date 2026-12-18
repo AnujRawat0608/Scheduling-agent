@@ -14,6 +14,9 @@ export const WEIGHT_PRESETS: Record<string, Weights> = {
 const UNVERIFIED_TRUST = 0.8;
 const DEFAULT_CONFIDENCE = 0.5;
 
+/** Days until the buyer has the goods: the supplier's lead time plus estimated transit. */
+const effectiveLead = (q: SupplierQuote) => q.leadTimeDays + (q.estTransitDays ?? 0);
+
 export function scoreQuotes(
   quotes: SupplierQuote[],
   quantity: number,
@@ -59,14 +62,14 @@ export function scoreQuotes(
   const verifiedPool = pool.filter((p) => isVerifiedQuote(p.q));
   const baseline = verifiedPool.length > 0 ? verifiedPool : pool;
   const minPrice = Math.min(...baseline.map((p) => p.pricing!.converted.total));
-  const minLead = Math.min(...baseline.map((p) => p.q.leadTimeDays));
+  const minLead = Math.min(...baseline.map((p) => effectiveLead(p.q))); // was leadTimeDays
 
   const scored = prepared.map((p): QuoteScore => {
     if (!p.pricing) return unscored(p);
 
     const verified = isVerifiedQuote(p.q);
     const total = p.pricing.converted.total;
-    const lead = p.q.leadTimeDays;
+    const lead = effectiveLead(p.q); // was p.q.leadTimeDays
     const meetsDeadline = daysUntilDeadline == null || lead <= daysUntilDeadline;
 
     const priceScore = total > 0 ? Math.min(1, minPrice / total) : 1;

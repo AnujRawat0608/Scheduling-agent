@@ -132,3 +132,14 @@ export { authHeaders as procurerAuthHeaders };
 export function hasProcurerToken(): boolean {
   return "Authorization" in (authHeaders() as Record<string, string>);
 }
+
+/** Sets the buyer's delivery location from a pincode. The server looks up city and state. */
+export async function updateProcurerLocation(pincode: string): Promise<Procurer> {
+  const res = await fetch(`${API_BASE}/procurer-auth/me/location`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ pincode }),
+  });
+  const data = await parseErrorOr<{ procurer: Procurer }>(res, "Couldn't save your location");
+  return data.procurer;
+}

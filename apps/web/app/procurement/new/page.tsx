@@ -6,10 +6,16 @@ import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatMoney } from "../../../lib/format";
 import { useFxRates, useDisplayCurrency, convertAmount, DISPLAY_CURRENCIES } from "../../../lib/fxApi";
-import { hasProcurerToken, fetchCurrentProcurer, updateProcurerCountry } from "../../../lib/procurerAuthApi";
+import {
+  hasProcurerToken,
+  fetchCurrentProcurer,
+  updateProcurerCountry,
+  updateProcurerLocation,
+} from "../../../lib/procurerAuthApi";
 import { parseBomFile, bomToPromptText } from "../../../lib/bomParser";
 import { RiskAssessmentBadge } from "../../../components/RiskAssessmentBadge";
 import { SupplierBadge } from "../../../components/SupplierBadge";
+import { ProximityBadge } from "../../../components/ProximityBadge";
 import { ExternalLink, ChevronDown, AlertTriangle } from "lucide-react";
 import { AgentActivity } from "../../../components/AgentActivity";
 import { RfqQuoteStatus } from "../../../components/RfqQuoteStatus";
@@ -31,10 +37,17 @@ import {
   type RfqStage,
   type RfqRequestInput,
   type WebReply,
+  type NearbyScope,
 } from "../../../lib/procurementApi";
 
 // NOTE: QuoteScore needs `moq` and `quantityAvailable` (numbers), and RfqResult needs
 // `orderType?: "catalog" | "quote"`, in lib/procurementApi.ts.
+// For the Nearby filter, lib/procurementApi.ts also needs:
+//   - export type NearbyScope = "anywhere" | "state" | "city";
+//   - export type Proximity = "same_city" | "same_state" | "same_country" | "international";
+//   - `proximity?: Proximity | null` on QuoteScore
+//   - `nearby?: NearbyScope` on the createProcurementTask input
+// and lib/procurerAuthApi.ts needs updateProcurerLocation, with city, state and pincode on the procurer.
 
 type Priority = "balanced" | "cheapest" | "fastest";
 // Which suppliers to search. Sent to the backend as `sourceMode`.
@@ -50,6 +63,8 @@ type SubmittedRequest = {
   // Optional so summaries saved in sessionStorage before this field existed still load.
   // Empty or missing = worldwide.
   countries?: string[];
+  // Optional for the same reason. Missing = "anywhere".
+  nearby?: NearbyScope;
 };
 
 /** One BOM line the buyer has put in the cart, from one supplier. */
@@ -232,6 +247,8 @@ function NewProcurementInner() {
   const [scope, setScope] = useState<SearchScope>("registered");
   // Supplier country filter. Empty = worldwide (no filtering).
   const [countries, setCountries] = useState<string[]>([]);
+  // Nearby filter: only suppliers in the buyer's city or state. "anywhere" = no distance filter.
+  const [nearby, setNearby] = useState<NearbyScope>("anywhere");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // The buyer's own account. Their country is the delivery destination for route risk
@@ -248,7 +265,16 @@ function NewProcurementInner() {
     onSuccess: (procurer) => qc.setQueryData(["procurer-me"], procurer),
   });
 
+  // Saves the delivery pincode, city and state used by the Nearby filter.
+  const saveLocation = useMutation({
+    mutationFn: updateProcurerLocation,
+    onSuccess: (procurer) => qc.setQueryData(["procurer-me"], procurer),
+  });
+
   const buyerCountry = buyer?.country?.trim() || "";
+
+  // Nearby needs the buyer's city and state, so sending is blocked until they are on the account.
+  const needsLocation = nearby !== "anywhere" && !isLoadingBuyer && !(buyer?.city && buyer?.state);
 
   // Guest trial: one free search per search type. Guests can't request quotes or pay.
   const isGuest = !!buyer?.isGuest;
@@ -281,6 +307,8 @@ function NewProcurementInner() {
 
   // The country filter that was used for the request being shown (not the one currently in the form).
   const filterCountries = submitted?.countries ?? [];
+  // Same for the Nearby filter.
+  const filterNearby: NearbyScope = submitted?.nearby ?? "anywhere";
 
   // Clear the summary when there is no task; restore it after a refresh or when coming back.
   useEffect(() => {
@@ -416,7 +444,8 @@ function NewProcurementInner() {
     (attachedFile ? true : Boolean(text.trim())) &&
     !text.includes("[Date]") &&
     !scopeUsed &&
-    !(useRiskAnalysis && (isLoadingBuyer || !buyerCountry));
+    !(useRiskAnalysis && (isLoadingBuyer || !buyerCountry)) &&
+    !needsLocation;
 
   function handleSubmit() {
     if (!canSubmit || create.isPending) return;
@@ -433,6 +462,7 @@ function NewProcurementInner() {
       priority,
       scope,
       countries,
+      nearby,
       useRisk: useRiskAnalysis,
       fileName: attachedFile?.name,
     };
@@ -440,7 +470,7 @@ function NewProcurementInner() {
     // No requester email or country here: the server reads both from the buyer's account.
     // `countries` is the SUPPLIER country filter (empty = worldwide), not the delivery country.
     create.mutate(
-      { text: requestText, useRiskAnalysis, priority, sourceMode: scope, countries },
+      { text: requestText, useRiskAnalysis, priority, sourceMode: scope, countries, nearby },
       {
         onSuccess: (res) => {
           setSubmitted(summary);
@@ -468,6 +498,7 @@ function NewProcurementInner() {
     setPriority(submitted.priority);
     setScope(submitted.scope);
     setCountries(submitted.countries ?? []); // ?? [] covers summaries saved before this field existed
+    setNearby(submitted.nearby ?? "anywhere");
     setUseRiskAnalysis(submitted.useRisk);
   }
 
@@ -598,6 +629,15 @@ function NewProcurementInner() {
         }}
         countries={countries}
         onCountriesChange={setCountries}
+        nearby={nearby}
+        onNearbyChange={setNearby}
+        buyerCity={buyer?.city ?? ""}
+        buyerState={buyer?.state ?? ""}
+        buyerPincode={buyer?.pincode ?? ""}
+        needsLocation={needsLocation}
+        onSaveLocation={(pincode) => saveLocation.mutate(pincode)}
+        savingLocation={saveLocation.isPending}
+        saveLocationError={saveLocation.isError ? (saveLocation.error as Error).message : null}
         useRiskAnalysis={useRiskAnalysis}
         onRiskChange={setUseRiskAnalysis}
         isLoadingBuyer={isLoadingBuyer}
@@ -679,6 +719,7 @@ function NewProcurementInner() {
                 <p className="mt-1 text-[11px] text-neutral-500">
                   Prioritise: {submitted.priority} · Search: {submitted.scope}
                   {filterCountries.length > 0 && ` · From: ${filterCountries.join(", ")}`}
+                  {submitted.nearby && submitted.nearby !== "anywhere" && ` · Nearby: ${submitted.nearby}`}
                   {submitted.useRisk && " · Risk analysis on"}
                   {submitted.fileName && ` · ${submitted.fileName}`}
                 </p>
@@ -920,7 +961,9 @@ function NewProcurementInner() {
                             ? "Finding suppliers for your request."
                             : filterCountries.length > 0
                               ? `No supplier found in ${filterCountries.join(", ")}. Try removing the country filter or adding more countries.`
-                              : "No supplier found for this item please try searching using web."}
+                              : filterNearby !== "anywhere"
+                                ? `No supplier found in your ${filterNearby}. Try widening to your state, or set Nearby to Anywhere.`
+                                : "No supplier found for this item please try searching using web."}
                         </p>
                       )
                     ) : (
@@ -1045,6 +1088,7 @@ function NewProcurementInner() {
 
                                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                           <SupplierBadge quote={q} />
+                                          <ProximityBadge proximity={q.proximity} />
                                           {isRecommended && (
                                             <span className="inline-flex rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-700">
                                               Recommended

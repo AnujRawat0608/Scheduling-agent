@@ -11,16 +11,24 @@
 //    "changed from default" chips are no longer needed and were removed.
 //  - Only one dropdown is open at a time. Opening one closes the others.
 //  - Dropdowns open above or below the input, whichever side has more room, and scroll if short.
+//  - NEW: a "Nearby" button (Anywhere / My state / My city) sits between "Supplier from" and
+//    "Risk analysis". It also lets the buyer save a delivery pincode, city and state.
 //
-// It holds no business logic. page.tsx keeps all the state and passes it in (props are unchanged).
+// It holds no business logic. page.tsx keeps all the state and passes it in.
+// The Nearby props are new (nearby, onNearbyChange, buyerCity, buyerState, buyerPincode,
+// needsLocation, onSaveLocation, savingLocation, saveLocationError), so page.tsx must pass them.
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUp, Calculator, Check, ChevronDown, Paperclip, Plus, X } from "lucide-react";
+import { ArrowUp, Calculator, Check, ChevronDown, Paperclip, Plus, X, MapPin } from "lucide-react";
 import { COUNTRIES } from "../lib/countries";
 
 type Priority = "balanced" | "cheapest" | "fastest";
 type SearchScope = "registered" | "both" | "web";
+
+type NearbyScope = "anywhere" | "state" | "city";
+
+type PanelName = "menu" | "priority" | "scope" | "countries" | "nearby" | "risk";
 
 export type ComposerExample = { label: string; text: string; scope: SearchScope };
 
@@ -50,6 +58,16 @@ type Props = {
   countries: string[];
   onCountriesChange: (c: string[]) => void;
 
+  nearby: NearbyScope;
+  onNearbyChange: (n: NearbyScope) => void;
+  buyerCity: string;
+  buyerState: string;
+  buyerPincode: string;
+  needsLocation: boolean;
+  onSaveLocation: (pincode: string) => void;
+  savingLocation: boolean;
+  saveLocationError: string | null;
+
   useRiskAnalysis: boolean;
   onRiskChange: (v: boolean) => void;
   isLoadingBuyer: boolean;
@@ -66,8 +84,6 @@ type Props = {
   onPickExample: (e: ComposerExample) => void;
 };
 
-type PanelName = "menu" | "priority" | "scope" | "countries" | "risk";
-
 const PRIORITIES: { value: Priority; label: string; hint: string }[] = [
   { value: "balanced", label: "Balanced", hint: "Weighs price and lead time" },
   { value: "cheapest", label: "Cheapest", hint: "Lowest total cost first" },
@@ -78,6 +94,12 @@ const SCOPES: { value: SearchScope; label: string; hint: string }[] = [
   { value: "registered", label: "Registered suppliers", hint: "Verified, with quotes" },
   { value: "both", label: "Registered + web", hint: "Web results are unverified" },
   { value: "web", label: "Web only", hint: "Product name works best" },
+];
+
+const NEARBY: { value: NearbyScope; label: string; hint: string }[] = [
+  { value: "anywhere", label: "Anywhere", hint: "No distance filter" },
+  { value: "state", label: "My state", hint: "Suppliers in your state, easier freight" },
+  { value: "city", label: "My city", hint: "Same-city suppliers, fastest delivery" },
 ];
 
 const focusRing =
@@ -241,6 +263,110 @@ function CountryPanel({
   );
 }
 
+/** Nearby filter (Anywhere / My state / My city) plus the saved delivery location. */
+function NearbyPanel(p: {
+  value: NearbyScope;
+  onChange: (n: NearbyScope) => void;
+  city: string;
+  state: string;
+  pincode: string;
+  needsLocation: boolean;
+  saving: boolean;
+  error: string | null;
+  onSave: (pincode: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [pin, setPin] = useState(p.pincode);
+  const [city, setCity] = useState(p.city);
+  const [state, setState] = useState(p.state);
+
+  // The buyer profile can load after this panel is created, so keep the fields in step with it
+  // (but never overwrite what the buyer is typing).
+  useEffect(() => {
+    if (!editing) {
+      setPin(p.pincode);
+      setCity(p.city);
+      setState(p.state);
+    }
+  }, [p.pincode, p.city, p.state, editing]);
+
+  const hasLocation = !!(p.city && p.state);
+  const showForm = editing || (p.value !== "anywhere" && !hasLocation);
+  const valid = /^\d{6}$/.test(pin) && city.trim() && state.trim();
+
+  return (
+    <div>
+      <div role="listbox" aria-label="Nearby">
+        {NEARBY.map((o) => (
+          <ChoiceRow
+            key={o.value}
+            selected={p.value === o.value}
+            label={o.label}
+            hint={o.hint}
+            onClick={() => p.onChange(o.value)}
+          />
+        ))}
+      </div>
+
+      <div className="mt-1 border-t border-neutral-100 p-2.5 text-[11px] text-neutral-500">
+        {hasLocation && !showForm ? (
+          <p>
+            Delivering to{" "}
+            <span className="font-medium text-neutral-900">
+              {p.city}, {p.state} {p.pincode}
+            </span>{" "}
+            <button type="button" onClick={() => setEditing(true)} className="font-medium text-[#EA580C] hover:underline">
+              Change
+            </button>
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            <input
+              value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="Pincode"
+              inputMode="numeric"
+              aria-label="Delivery pincode"
+              className="h-8 w-full rounded-lg border border-neutral-200 bg-transparent px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
+            />
+            <div className="flex gap-1.5">
+              <input
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="City"
+                aria-label="Delivery city"
+                className="h-8 w-1/2 rounded-lg border border-neutral-200 bg-transparent px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
+              />
+              <input
+                value={state}
+                onChange={(e) => setState(e.target.value)}
+                placeholder="State"
+                aria-label="Delivery state"
+                className="h-8 w-1/2 rounded-lg border border-neutral-200 bg-transparent px-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C]"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={!valid || p.saving}
+              onClick={() => {
+                p.onSave(pin);
+                setEditing(false);
+              }}
+              className="h-8 w-full rounded-lg bg-[#EA580C] text-xs font-medium text-white disabled:opacity-40"
+            >
+              {p.saving ? "Saving…" : "Save delivery location"}
+            </button>
+            {p.needsLocation && !p.saving && (
+              <p className="text-amber-700">Add your delivery location to filter by distance.</p>
+            )}
+          </div>
+        )}
+        {p.error && <p className="mt-1 text-red-600">{p.error}</p>}
+      </div>
+    </div>
+  );
+}
+
 export function RequestComposer(p: Props) {
   // Which dropdown is open (null = none). Only one at a time.
   const [openPanel, setOpenPanel] = useState<PanelName | null>(null);
@@ -322,6 +448,12 @@ export function RequestComposer(p: Props) {
   }
   if (p.countries.length > 0) {
     notes.push({ text: "Suppliers whose country can't be confirmed are hidden.", tone: "info" });
+  }
+  if (p.nearby !== "anywhere") {
+    notes.push({
+      text: "Nearby applies to registered suppliers. Web results can't be filtered by city.",
+      tone: "info",
+    });
   }
 
   const placeholder = p.allUsed
@@ -507,6 +639,31 @@ export function RequestComposer(p: Props) {
                 align="right"
               >
                 <CountryPanel value={p.countries} onChange={p.onCountriesChange} />
+              </ChipMenu>
+
+              {/* Nearby: Anywhere / My state / My city, plus the saved delivery location */}
+              <ChipMenu
+                label="Nearby"
+                value={NEARBY.find((o) => o.value === p.nearby)?.label ?? "Anywhere"}
+                highlighted={p.nearby !== "anywhere"}
+                open={openPanel === "nearby"}
+                onToggle={() => toggle("nearby")}
+                placeUp={place.up}
+                maxH={place.maxH}
+                align="right"
+                widthClass="w-80"
+              >
+                <NearbyPanel
+                  value={p.nearby}
+                  onChange={p.onNearbyChange}
+                  city={p.buyerCity}
+                  state={p.buyerState}
+                  pincode={p.buyerPincode}
+                  needsLocation={p.needsLocation}
+                  saving={p.savingLocation}
+                  error={p.saveLocationError}
+                  onSave={p.onSaveLocation}
+                />
               </ChipMenu>
 
               {/* Risk analysis: on/off, plus the delivery-country details */}

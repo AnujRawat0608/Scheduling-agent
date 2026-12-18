@@ -50,6 +50,23 @@ export type RfqStage =
   | "sent" | "confirmed" | "declined" | "expired"
   | "paid" | "shipped" | "delivered" | "cancelled";
 
+/** Delivery proximity. "anywhere" = no filter. */
+export type NearbyScope = "anywhere" | "state" | "city";
+export type Proximity = "same_city" | "same_state" | "same_country" | "international";
+
+// In SupplierQuote, add:
+//   supplierCity?: string | null;
+//   supplierState?: string | null;
+//   proximity?: Proximity | null;
+//   /** Estimated courier days from the supplier to the buyer. An estimate, not a carrier promise. */
+//   estTransitDays?: number;
+
+// In ProcurementRequest, add:
+//   nearby?: NearbyScope;
+
+// In createProcurementTask's input type, add:
+//   nearby?: NearbyScope;
+
 export interface SupplierQuote {
   supplierName: string;
   supplierId: string | null;
@@ -57,6 +74,12 @@ export interface SupplierQuote {
   /** Full country name of the supplier (e.g. "India"). Used to match route risk by lane. */
   supplierCountry?: string | null;
   /** The product title the supplier actually listed, so the buyer can verify the match. */
+    supplierCity?: string | null;
+  supplierState?: string | null;
+  /** How close the supplier is to the buyer's delivery location. Only set when Nearby is on. */
+  proximity?: Proximity | null;
+  /** Estimated courier days from the supplier to the buyer. An estimate, not a carrier promise. */
+  estTransitDays?: number;
   offerItem?: string;
   unitPrice: number;
   quantityAvailable: number;
@@ -97,6 +120,7 @@ export interface QuoteScore extends SupplierQuote {
   meetsMoq?: boolean;         // NEW: false = below the supplier's minimum order
   meetsStock?: boolean;       // NEW: false = supplier has less stock than needed
   flags?: string[];
+  
 }
 export type SupplierLead = {
   supplierName: string;
@@ -197,6 +221,7 @@ export interface ProcurementRequest {
   sourceMode?: SourceMode;
   /** Country the goods are delivered to. Only set when route risk analysis was requested. */
   destinationCountry?: string;
+  nearby?: NearbyScope;
 }
 
 export interface ProcurementTaskSummary {
@@ -292,6 +317,7 @@ export async function createProcurementTask(input: {
   /** Omit or "registered" = current behaviour. "both" / "web" also search the web. */
   sourceMode?: SourceMode;
   countries?: string[];
+  nearby?: NearbyScope;
 }): Promise<{ taskId: string }> {
   const res = await authedFetch("/procurement", {
     method: "POST",
