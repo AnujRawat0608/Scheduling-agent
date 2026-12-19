@@ -31,3 +31,9 @@ html.dark .bg-slate-100 { background-color: #000 !important; }
 html.dark header,
 html.dark aside { background-color: rgba(0, 0, 0, 0.92) !important; }
 html.dark .bg-white { background-color: #0a0a0a !important; }
+
+/* Dark mode: one neutral background for every page's content area */
+html.dark main,
+html.dark main > * {
+  background-color: #000 !important;
+}

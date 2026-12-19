@@ -652,6 +652,28 @@ export function RfqInbox({ limit, viewAllHref, showTabs = false }: RfqInboxProps
     load();
   }, [load]);
 
+    // Deep links from the dashboard: ?tab=awaiting|revision|quoted|overdue|all and ?rfq=<id>
+  const [deepRfq, setDeepRfq] = useState<string | null>(null);
+  useEffect(() => {
+    if (!showTabs) return;
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get("tab");
+    if (t && ["awaiting", "revision", "quoted", "overdue", "all"].includes(t)) setTab(t as TabKey);
+    const id = params.get("rfq");
+    if (id) setDeepRfq(id);
+  }, [showTabs]);
+
+  useEffect(() => {
+    if (!deepRfq || !rfqs) return;
+    const target = rfqs.find((r) => r.id === deepRfq);
+    setDeepRfq(null);
+    if (target) {
+      setTab(getState(target)); // jump to the tab this RFQ lives in
+      setOpenId(target.id);
+      loadDetail(target.id);
+    }
+  }, [deepRfq, rfqs, loadDetail]);
+
   async function toggle(rfq: Rfq) {
     setFileError(null);
     if (openId === rfq.id) {
