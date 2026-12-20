@@ -7,7 +7,7 @@ export interface LineItem {
   quantity: number;
   specifications?: string;
   quantityStated?: boolean;
-  
+
 }
 
 
@@ -19,6 +19,31 @@ export type SourceMode = "registered" | "both" | "web";
 
 /** Why a web quote is shown with a warning instead of being rejected. */
 export type QuoteFlag = "price_far_from_title" | "title_missing_qualifier" | "different_size" | "out_of_stock" | "price_varies" | "close_match";
+
+/**
+ * Buyer-facing product details taken from a supplier_offers row (see lib/offerSpecs.ts).
+ * Only fields a buyer should see belong here: no aiScore, status, supplierId, etc.
+ */
+export interface ProductSpecs {
+  mpn?: string | null;
+  sku?: string | null;
+  brand?: string | null;
+  condition?: string | null;            // "new" | "new_surplus" | "refurbished" | "used"
+  authorizedDistributor?: boolean | null;
+  certifications?: string[] | null;
+  datasheetUrl?: string | null;
+  countryOfOrigin?: string | null;
+  hsCode?: string | null;
+  warrantyMonths?: number | null;
+  packSize?: number | null;
+  unitOfMeasure?: string | null;
+  sampleAvailable?: boolean | null;
+  incoterm?: string | null;
+  priceValidUntil?: string | null;      // "YYYY-MM-DD"
+  unitWeightGrams?: number | null;
+  shipFrom?: string | null;             // "City, Country"
+  attributes?: Record<string, string>;  // the offer's `specs` jsonb, values as strings
+}
 
 export interface SupplierQuote {
   supplierName: string;
@@ -38,9 +63,9 @@ export interface SupplierQuote {
   simulated?: boolean;        // true = invented fallback quote, not a real offer
   respondedAt: string;
   supplierCity?: string | null;
-supplierState?: string | null;
-proximity?: Proximity | null;
-estTransitDays?: number;
+  supplierState?: string | null;
+  proximity?: Proximity | null;
+  estTransitDays?: number;
 
 
   // ── Web / catalog quotes (all optional: registered quotes never set these) ──
@@ -54,13 +79,19 @@ estTransitDays?: number;
   shippingKnown?: boolean;    // false = shippingCost 0 means "not quoted", NOT free
   leadTimeAssumed?: boolean;  // true = a default lead time was used
   flags?: QuoteFlag[];        // soft warnings (possible different size/variant). Empty/undefined = passed every check
-    matchNotes?: string[];
-specs?: Record<string, unknown> | null;
-category?: string | null;
-subcategory?: string | null;
+  matchNotes?: string[];
 
-    
+  // Raw offer specs (jsonb) and classification, used by matching. Unchanged.
+  specs?: Record<string, unknown> | null;
+  category?: string | null;
+  subcategory?: string | null;
+
+  // Buyer-facing product details shown in the "Specifications" column.
+  // Named productSpecs (not specs) because `specs` above is already the raw jsonb.
+  productSpecs?: ProductSpecs | null;
 }
+
+
 
 /** A supplier that lists the product but shows no price ("Get quote" sites). Never scored. */
 export interface SupplierLead {
@@ -93,7 +124,7 @@ export interface QuoteScore extends SupplierQuote {
   rationale: string;
   meetsDeadline?: boolean;
   meetsMoq?: boolean;         // false = below the supplier's minimum order
-meetsStock?: boolean;       // false = supplier has less than the quantity needed
+  meetsStock?: boolean;       // false = supplier has less than the quantity needed
 }
 
 export interface WebReplyOption {
@@ -124,7 +155,7 @@ export interface LineItemQuotes {
   scoredQuotes: QuoteScore[];
   topQuotes: QuoteScore[];
   hasMatch: boolean;
-    webReply?: WebReply;        // NEW: plain-language summary of the web results (web/both modes only)
+  webReply?: WebReply;        // NEW: plain-language summary of the web results (web/both modes only)
 }
 
 export interface FulfillmentLeg {
@@ -162,7 +193,7 @@ export interface ProcurementRequest {
   destinationCountry?: string; // NEW: buyer's delivery country, set from the form or buyer profile (not parsed from the prompt)
   countries?: string[]; // canonical names, e.g. ["India", "United States"]. Empty or missing = worldwide.
   nearby?: NearbyScope;
-buyerLocation?: BuyerLocation; // only set when nearby is "state" or "city"
+  buyerLocation?: BuyerLocation; // only set when nearby is "state" or "city"
 }
 
 /** Result of creating/sending the RFQ to one supplier after the plan was approved. */
@@ -265,4 +296,3 @@ export const ProcurementState = Annotation.Root({
 export type ProcurementStateType = typeof ProcurementState.State;
 
 export const APPROVAL_THRESHOLD = 100_000;
-

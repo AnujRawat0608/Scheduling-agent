@@ -133,6 +133,11 @@ export const COMMON_CERTIFICATIONS = [
 
 /* ------------------------------------------------------------------ */
 /* Spec templates: suggested spec keys per category / subcategory      */
+/*                                                                     */
+/* Do NOT add keys that already have their own field in the form:      */
+/* Brand, Part number (MPN), SKU, Condition, Country of origin,        */
+/* Warranty, Certifications (RoHS, REACH, CE ...), Datasheet.          */
+/* Entering them twice makes buyers see two (often different) values.  */
 /* ------------------------------------------------------------------ */
 
 export interface SpecField {
@@ -157,7 +162,6 @@ const BY_CATEGORY: Record<string, SpecField[]> = {
     { key: "Temperature range", placeholder: "e.g. -40 to 85 C" },
     { key: "Date code", placeholder: "e.g. 2441" },
     { key: "Packaging format", placeholder: "Reel / Tray / Tube / Cut tape" },
-    { key: "RoHS", placeholder: "Yes / No" },
   ],
   "Sensors & IMUs": [
     { key: "Interface", placeholder: "e.g. I2C, SPI", required: true },
@@ -240,22 +244,19 @@ const BY_SUBCATEGORY: Record<string, SpecField[]> = {
     { key: "Min trace / space", placeholder: "e.g. 5 / 5 mil" },
     { key: "Material", placeholder: "e.g. FR-4" },
   ],
-
   Memory: [
-  { key: "Capacity", placeholder: "e.g. 64 GB", required: true },
-  { key: "Speed class", placeholder: "e.g. UHS-I, Class 10" },
-  { key: "Form factor", placeholder: "e.g. microSDXC" },
-  { key: "Warranty", placeholder: "e.g. 5 years" },
-],
+    { key: "Capacity", placeholder: "e.g. 64 GB", required: true },
+    { key: "Speed class", placeholder: "e.g. UHS-I, Class 10" },
+    { key: "Form factor", placeholder: "e.g. microSDXC" },
+  ],
 };
 
+// Used when a category has no template. Brand, part number and warranty are NOT here on purpose:
+// they have their own fields in the form.
 const DEFAULT_SPECS: SpecField[] = [
-  { key: "Brand", placeholder: "e.g. SanDisk" },
-  { key: "Part number (MPN)", placeholder: "Exact manufacturer part number" },
   { key: "Model", placeholder: "" },
   { key: "Material / type", placeholder: "" },
   { key: "Size / rating", placeholder: "" },
-  { key: "Warranty", placeholder: "e.g. 1 year" },
 ];
 
 /** Suggested spec rows for a category, using the subcategory's template when there is one. */

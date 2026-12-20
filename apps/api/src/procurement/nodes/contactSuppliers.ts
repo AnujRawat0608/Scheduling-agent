@@ -5,6 +5,7 @@ import { suppliers } from "../../db/suppliersSchema.js";
 import { fetchSimulatedSupplierQuotes } from "../lib/mockSupplierTool.js";
 import { countryVariants, applyCountryFilter } from "../lib/countryFilter.js";
 import { annotateProximity, norm, type NearbyScope, type BuyerLocation } from "../lib/nearbyFilter.js";
+import { offerToSpecs } from "../lib/offerSpecs.js";
 import type { ProcurementStateType, SupplierQuote, LineItemQuotes } from "../state.js";
 
 const MAX_CANDIDATES = 50;
@@ -148,6 +149,8 @@ async function sourceOneItem(
           supplierState: supplierState ?? null,
           offerItem: offer.item,
           specs: offerSpecs(offer),
+          // Buyer-facing details for the "Specifications" column
+          productSpecs: offerToSpecs(offer),
           category: offer.category ?? null,
           subcategory: offer.subcategory ?? null, // what the supplier actually listed, so the buyer can verify the match
           unitPrice: Number(offer.unitPrice),

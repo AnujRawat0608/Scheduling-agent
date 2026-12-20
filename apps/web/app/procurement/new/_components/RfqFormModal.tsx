@@ -76,6 +76,11 @@ export function RfqFormModal({
     "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-xs text-neutral-900 outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-[#EA580C]/20";
   const label = "mb-1 block text-[10px] font-semibold uppercase tracking-wider text-neutral-500";
 
+  // Part number, brand and certifications, so the buyer can confirm the exact part.
+  const specs = q.productSpecs;
+  const certs = specs?.certifications ?? [];
+  const hasSpecLine = !!(specs?.mpn || specs?.brand || certs.length > 0);
+
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
       <div
@@ -89,6 +94,23 @@ export function RfqFormModal({
             {typeof q.moq === "number" && ` · MOQ ${q.moq}`}
             {typeof q.quantityAvailable === "number" && ` · ${q.quantityAvailable} listed`}
           </p>
+          {hasSpecLine && (
+            <p className="mt-0.5 text-[11px] text-neutral-500">
+              {specs?.mpn && (
+                <>
+                  Part no. <span className="font-mono text-neutral-800">{specs.mpn}</span>
+                </>
+              )}
+              {[specs?.brand, certs.length > 0 ? certs.join(", ") : null]
+                .filter(Boolean)
+                .map((part, i) => (
+                  <span key={i}>
+                    {specs?.mpn || i > 0 ? " · " : ""}
+                    {part}
+                  </span>
+                ))}
+            </p>
+          )}
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">

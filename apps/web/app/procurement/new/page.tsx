@@ -24,6 +24,9 @@ import { SupplierTrustCell } from "../../../components/SupplierTrustCell";
 import { RequestComposer } from "../../../components/RequestComposer";
 import { RfqFormModal } from "./_components/RfqFormModal";
 import { SupplierAnalysis } from "../../../components/SupplierAnalysis";
+import { ProductSpecsCell } from "../../../components/ProductSpecsCell";
+
+
 
 import {
   createProcurementTask,
@@ -982,6 +985,7 @@ function NewProcurementInner() {
                               <thead className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
                                 <tr>
                                   <th scope="col" className="px-4 py-3 text-left">Supplier</th>
+                                  <th scope="col" className="px-4 py-3 text-left">Specifications</th>
                                   <th scope="col" className="px-4 py-3 text-right">Unit price</th>
                                   <th scope="col" className="px-4 py-3 text-center">Lead time</th>
                                   <th scope="col" className="px-4 py-3 text-right">Estimated total</th>
@@ -1149,6 +1153,11 @@ function NewProcurementInner() {
                                             )}
                                           </p>
                                         )}
+                                      </td>
+
+                                      {/* Specifications */}
+                                      <td className="px-4 py-3 align-top">
+                                        <ProductSpecsCell specs={q.productSpecs} />
                                       </td>
 
                                       {/* Unit price: always the supplier's own price, plus an approximation.

@@ -120,7 +120,7 @@ export interface QuoteScore extends SupplierQuote {
   meetsMoq?: boolean;         // NEW: false = below the supplier's minimum order
   meetsStock?: boolean;       // NEW: false = supplier has less stock than needed
   flags?: string[];
-  
+  productSpecs?: ProductSpecs | null;
 }
 export type SupplierLead = {
   supplierName: string;
@@ -256,6 +256,27 @@ export interface RiskAssessment {
  * domestic     = every supplier is in the delivery country (no route risk analysis)
  */
 export type RiskCheckStatus = "skipped" | "ok" | "unavailable" | "no_country" | "domestic";
+
+export type ProductSpecs = {
+  mpn?: string | null;
+  sku?: string | null;
+  brand?: string | null;
+  condition?: string | null;            // new | new_surplus | refurbished | used
+  authorizedDistributor?: boolean | null;
+  certifications?: string[] | null;
+  datasheetUrl?: string | null;
+  countryOfOrigin?: string | null;
+  hsCode?: string | null;
+  warrantyMonths?: number | null;
+  packSize?: number | null;
+  unitOfMeasure?: string | null;
+  sampleAvailable?: boolean | null;
+  incoterm?: string | null;
+  priceValidUntil?: string | null;      // "YYYY-MM-DD"
+  unitWeightGrams?: number | null;
+  shipFrom?: string | null;             // "City, Country"
+  attributes?: Record<string, string>;  // the offer's `specs` jsonb
+};
 
 export interface ProcurementSnapshot {
   task: {

@@ -107,6 +107,26 @@ const has2dp = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
 const isInt = (n: number) => Number.isInteger(n);
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
+// Specs that have their own field in the form. A spec row with one of these names is a duplicate.
+const SPEC_ALIASES = {
+  brand: ["brand", "manufacturer", "brand / manufacturer"],
+  mpn: ["part number (mpn)", "part number", "mpn", "manufacturer part number"],
+  warranty: ["warranty"],
+} as const;
+type DedicatedField = keyof typeof SPEC_ALIASES;
+const aliasOf = (key: string): DedicatedField | null =>
+  (Object.keys(SPEC_ALIASES) as DedicatedField[]).find((f) =>
+    (SPEC_ALIASES[f] as readonly string[]).includes(key.trim().toLowerCase())
+  ) ?? null;
+
+/** "1 year" -> 12, "18 months" -> 18. Returns null when it can't tell. */
+function parseWarrantyMonths(v: string): number | null {
+  const m = /^(\d+(?:\.\d+)?)\s*(years?|yrs?|y|months?|mos?|m)\b/i.exec(v.trim());
+  if (!m) return null;
+  const n = Number(m[1]) * (/^y/i.test(m[2]) ? 12 : 1);
+  return Number.isInteger(n) && n >= 0 && n <= 240 ? n : null;
+}
+
 // The API's Supplier type may not list every profile field, so read the optional ones defensively.
 type SupplierExtras = { country?: string | null; city?: string | null; verificationStatus?: string | null };
 
@@ -354,16 +374,23 @@ function ProductForm({
   const [subcategory, setSubcategory] = useState(offer?.subcategory ?? "");
   // SKU used to be stored inside specs. Pull it back out into its own field.
   const legacySku = (offer?.specs as Record<string, string> | null | undefined)?.SKU ?? "";
+  // Brand, part number and warranty used to be typed into the specs list. Move them to their own fields.
+  const legacy: Partial<Record<DedicatedField, string>> = {};
+  for (const [k, v] of Object.entries(offer?.specs ?? {})) {
+    const f = aliasOf(k);
+    if (f && String(v).trim() && !legacy[f]) legacy[f] = String(v).trim();
+  }
+  const legacyWarrantyMonths = legacy.warranty ? parseWarrantyMonths(legacy.warranty) : null;
   const [specRows, setSpecRows] = useState<SpecRow[]>(() => {
     const raw = Object.entries(offer?.specs ?? {})
-      .filter(([k]) => k !== "SKU")
+      .filter(([k]) => k !== "SKU" && !aliasOf(k))
       .map(([key, value]) => ({ id: nextSpecId(), key, value: String(value), fixed: false }));
     return buildSpecRows(raw, offer?.category ?? "", offer?.subcategory ?? "");
   });
 
   // Identity
-  const [brand, setBrand] = useState(offer?.brand ?? "");
-  const [mpn, setMpn] = useState(offer?.mpn ?? "");
+  const [brand, setBrand] = useState(offer?.brand || legacy.brand || "");
+  const [mpn, setMpn] = useState(offer?.mpn || legacy.mpn || "");
   const [sku, setSku] = useState(offer?.sku ?? legacySku);
   const [condition, setCondition] = useState(offer?.condition ?? "new");
   const [countryOfOrigin, setCountryOfOrigin] = useState(offer?.countryOfOrigin ?? "");
@@ -393,7 +420,13 @@ function ProductForm({
   const [datasheetUrl, setDatasheetUrl] = useState(offer?.datasheetUrl ?? "");
   const [certifications, setCertifications] = useState<string[]>(offer?.certifications ?? []);
   const [authorized, setAuthorized] = useState<Tri>(triFrom(offer?.authorizedDistributor));
-  const [warrantyMonths, setWarrantyMonths] = useState(offer?.warrantyMonths != null ? String(offer.warrantyMonths) : "");
+  const [warrantyMonths, setWarrantyMonths] = useState(
+    offer?.warrantyMonths != null
+      ? String(offer.warrantyMonths)
+      : legacyWarrantyMonths != null
+        ? String(legacyWarrantyMonths)
+        : ""
+  );
   const [unitWeightGrams, setUnitWeightGrams] = useState(offer?.unitWeightGrams != null ? String(offer.unitWeightGrams) : "");
   const [shipFromCity, setShipFromCity] = useState(offer?.shipFromCity ?? (offer ? "" : (extras.city ?? "")));
   const [shipFromCountry, setShipFromCountry] = useState(offer?.shipFromCountry ?? (offer ? "" : supplierCountry));
@@ -404,6 +437,7 @@ function ProductForm({
   const [moreOpen, setMoreOpen] = useState(
     !!offer &&
       !!(
+        legacyWarrantyMonths != null ||
         offer.datasheetUrl ||
         (offer.certifications?.length ?? 0) > 0 ||
         offer.authorizedDistributor != null ||
@@ -672,8 +706,25 @@ function ProductForm({
     }
 
     const specs: Record<string, string> = {};
+    let brandV = brand;
+    let mpnV = mpn;
+    let warrantyV = warrantyMonths;
     for (const r of specRows) {
-      if (r.key.trim() && r.value.trim()) specs[r.key.trim()] = r.value.trim();
+      const k = r.key.trim();
+      const v = r.value.trim();
+      if (!k || !v) continue;
+      const dup = aliasOf(k);
+      if (!dup) {
+        specs[k] = v;
+      } else if (dup === "brand") {
+        if (!brandV.trim()) brandV = v; // the dedicated field wins if it is filled
+      } else if (dup === "mpn") {
+        if (!mpnV.trim()) mpnV = v;
+      } else if (!warrantyV.trim()) {
+        const months = parseWarrantyMonths(v);
+        if (months != null) warrantyV = String(months);
+        else specs[k] = v; // e.g. "Lifetime": keep it rather than lose it
+      }
     }
     const hs = hsCode.replace(/[\s.]/g, "");
 
@@ -697,8 +748,8 @@ function ProductForm({
       taxInclusive,
       currency,
       sku: textOrNull(sku),
-      mpn: textOrNull(mpn),
-      brand: textOrNull(brand),
+      mpn: textOrNull(mpnV),
+      brand: textOrNull(brandV),
       condition: condition || null,
       countryOfOrigin: textOrNull(countryOfOrigin),
       hsCode: hs || null,
@@ -710,7 +761,7 @@ function ProductForm({
           ? tiers.map<PriceTier>((t) => ({ minQty: Number(t.minQty), unitPrice: Number(t.price) }))
           : null,
       packSize: numOrNull(packSize),
-      warrantyMonths: numOrNull(warrantyMonths),
+      warrantyMonths: numOrNull(warrantyV),
       priceValidUntil: priceValidUntil || null,
       sampleAvailable: triTo(sampleAvailable),
       incoterm: incoterm || null,
@@ -884,9 +935,55 @@ function ProductForm({
           )}
         </div>
 
+        <div className="mt-6">
+          <h3 className="text-sm font-semibold text-neutral-900">Product identification</h3>
+          <p className="mt-0.5 text-xs text-neutral-400">
+            Buyers see these first and use them to confirm the exact part.
+          </p>
+        </div>
+        <div className="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <Field label="Brand / manufacturer" optional hint="Shown to buyers next to the part number.">
+            <input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="e.g. Gemfan" className={inputClass()} />
+          </Field>
+          <Field label="Manufacturer part number (MPN)" optional hint="Shown to buyers as “Part no.” and used when they search for exact parts.">
+            <input value={mpn} onChange={(e) => setMpn(e.target.value)} placeholder="e.g. ICM-42688-P" className={inputClass()} />
+          </Field>
+          <Field label="Your SKU" optional error={errors.sku}>
+            <input value={sku} onChange={(e) => setSku(e.target.value)} placeholder="e.g. PROP-5043-3B" className={inputClass()} />
+          </Field>
+          <Field label="Condition">
+            <select value={condition} onChange={(e) => setCondition(e.target.value)} className={inputClass()}>
+              {CONDITIONS.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Country of origin" optional>
+            <select
+              value={countryOfOrigin}
+              onChange={(e) => setCountryOfOrigin(e.target.value)}
+              className={inputClass(false, countryOfOrigin ? "" : "text-neutral-400")}
+            >
+              <option value="">Select country</option>
+              {countryList(countryOfOrigin).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+
         <div className="mt-6 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-neutral-800">Specifications</span>
+            <div>
+              <span className="text-sm font-medium text-neutral-800">Specifications</span>
+              <p className="text-xs text-neutral-400">
+                Technical details only. Brand, part number and warranty have their own fields.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setSpecRows((r) => [...r, { id: nextSpecId(), key: "", value: "", fixed: false }])}
@@ -941,41 +1038,6 @@ function ProductForm({
             );
           })}
           {errors.specs && <p className="text-xs text-red-600">{errors.specs}</p>}
-        </div>
-
-        <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          <Field label="Brand / manufacturer" optional>
-            <input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="e.g. Gemfan" className={inputClass()} />
-          </Field>
-          <Field label="Manufacturer part number (MPN)" optional hint="How buyers search for exact parts.">
-            <input value={mpn} onChange={(e) => setMpn(e.target.value)} placeholder="e.g. ICM-42688-P" className={inputClass()} />
-          </Field>
-          <Field label="Your SKU" optional error={errors.sku}>
-            <input value={sku} onChange={(e) => setSku(e.target.value)} placeholder="e.g. PROP-5043-3B" className={inputClass()} />
-          </Field>
-          <Field label="Condition">
-            <select value={condition} onChange={(e) => setCondition(e.target.value)} className={inputClass()}>
-              {CONDITIONS.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Country of origin" optional>
-            <select
-              value={countryOfOrigin}
-              onChange={(e) => setCountryOfOrigin(e.target.value)}
-              className={inputClass(false, countryOfOrigin ? "" : "text-neutral-400")}
-            >
-              <option value="">Select country</option>
-              {countryList(countryOfOrigin).map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </Field>
         </div>
       </Card>
 
