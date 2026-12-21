@@ -34,6 +34,7 @@ import {
   hasPartNumber,
   type SupplierOffer,
 } from "../../lib/supplyChainApi";
+import { ListingAge } from "../../components/ListingAge";
 
 type SupplyChainOffer = SupplierOffer;
 
@@ -648,49 +649,49 @@ export default function SupplyChainPage() {
                           <div className="flex gap-3">
                             <ProductThumb url={o.imageUrl} alt={o.item} />
                             <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-medium text-neutral-900">{o.item}</span>
-                                  <VerifiedBadge status={o.verificationStatus} />
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-medium text-neutral-900">{o.item}</span>
+                                <VerifiedBadge status={o.verificationStatus} />
+                              </div>
+                              {o.description && (
+                                <div className="mt-0.5 line-clamp-1 max-w-xs text-xs text-neutral-400">
+                                  {o.description}
                                 </div>
-                                {o.description && (
-                                  <div className="mt-0.5 line-clamp-1 max-w-xs text-xs text-neutral-400">
-                                    {o.description}
-                                  </div>
-                                )}
-                                {o.category && (
-                                  <span className="mt-1.5 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-500">
-                                    {o.category}
-                                  </span>
-                                )}
+                              )}
+                              {o.category && (
+                                <span className="mt-1.5 inline-block rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-500">
+                                  {o.category}
+                                </span>
+                              )}
 
-                                {o.mpn?.trim() ? (
-                                  <div className="mt-1.5 text-[11px] text-neutral-400">
-                                    Part no. <span className="font-mono text-neutral-600">{o.mpn}</span>
-                                  </div>
-                                ) : !hasPartNumber(o) ? (
-                                  <div className="mt-1.5">
-                                    <Link
-                                      href={`/supply-chain/new?edit=${o.id}`}
-                                      className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 transition hover:bg-amber-100"
+                              {o.mpn?.trim() ? (
+                                <div className="mt-1.5 text-[11px] text-neutral-400">
+                                  Part no. <span className="font-mono text-neutral-600">{o.mpn}</span>
+                                </div>
+                              ) : !hasPartNumber(o) ? (
+                                <div className="mt-1.5">
+                                  <Link
+                                    href={`/supply-chain/new?edit=${o.id}`}
+                                    className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 transition hover:bg-amber-100"
+                                  >
+                                    <Plus size={10} />
+                                    Add part number
+                                  </Link>
+                                </div>
+                              ) : null}
+
+                              {o.specs && Object.keys(o.specs).length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap gap-1">
+                                  {Object.entries(o.specs).map(([k, v]) => (
+                                    <span
+                                      key={k}
+                                      className="rounded bg-neutral-50 px-1.5 py-0.5 text-[10px] text-neutral-500"
                                     >
-                                      <Plus size={10} />
-                                      Add part number
-                                    </Link>
-                                  </div>
-                                ) : null}
-
-                                {o.specs && Object.keys(o.specs).length > 0 && (
-                                  <div className="mt-1.5 flex flex-wrap gap-1">
-                                    {Object.entries(o.specs).map(([k, v]) => (
-                                      <span
-                                        key={k}
-                                        className="rounded bg-neutral-50 px-1.5 py-0.5 text-[10px] text-neutral-500"
-                                      >
-                                        {k}: {v}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
+                                      {k}: {v}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -704,6 +705,11 @@ export default function SupplyChainPage() {
                           <div className="text-xs text-neutral-400">
                             {o.shippingCost ? `+ ${formatMoney(o.shippingCost, o.currency)} ship` : "Free shipping"}
                           </div>
+                          <ListingAge
+                            updatedAt={o.updatedAt}
+                            priceValidUntil={o.priceValidUntil}
+                            editHref={`/supply-chain/new?edit=${o.id}`}
+                          />
                         </td>
                         <td className="px-6 py-3">
                           <div className="text-neutral-900">{o.leadTimeDays}d</div>
@@ -733,13 +739,13 @@ export default function SupplyChainPage() {
                         <td className="px-6 py-3">
                           <div className="flex items-center justify-end gap-3">
                             <Link
-  href={`/supply-chain/new?edit=${o.id}`}
-  title="Edit offer"
-  className="text-neutral-400 transition hover:text-[#3d6bff]"
-  aria-label="Edit offer"
->
-  <Pencil size={14} />
-</Link>
+                              href={`/supply-chain/new?edit=${o.id}`}
+                              title="Edit offer"
+                              className="text-neutral-400 transition hover:text-[#3d6bff]"
+                              aria-label="Edit offer"
+                            >
+                              <Pencil size={14} />
+                            </Link>
                             <button
                               type="button"
                               onClick={() => handleDelete(o.id, o.item)}
