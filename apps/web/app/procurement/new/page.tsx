@@ -42,6 +42,7 @@ import {
   type WebReply,
   type NearbyScope,
 } from "../../../lib/procurementApi";
+import { PriceFreshness } from "../../../components/PriceFreshness";
 
 // NOTE: QuoteScore needs `moq` and `quantityAvailable` (numbers), and RfqResult needs
 // `orderType?: "catalog" | "quote"`, in lib/procurementApi.ts.
@@ -1093,6 +1094,16 @@ function NewProcurementInner() {
                                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                           <SupplierBadge quote={q} />
                                           <ProximityBadge proximity={q.proximity} />
+                                          {q.flags?.includes("spec_mismatch") && (
+                                              <span className="inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                                                Check specs
+                                              </span>
+                                            )}
+                                            {q.flags?.includes("specs_unconfirmed") && (
+                                              <span className="inline-flex rounded-full border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-medium text-neutral-600">
+                                                Specs not confirmed
+                                              </span>
+                                            )}
                                           {isRecommended && (
                                             <span className="inline-flex rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-700">
                                               Recommended
@@ -1161,11 +1172,12 @@ function NewProcurementInner() {
                                       </td>
 
                                       {/* Unit price: always the supplier's own price, plus an approximation.
-                                          No-wrap and a minimum width so "$50.00 ≈ ₹4,627.53" never stacks over three lines. */}
-                                      <td className="min-w-[110px] whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-neutral-700">
-                                        <div>{formatMoney(q.unitPrice, q.currency)}</div>
-                                        {approx && <div className="text-[11px] text-neutral-400">≈ {approx}</div>}
-                                      </td>
+                                            No-wrap and a minimum width so "$50.00 ≈ ₹4,627.53" never stacks over three lines. */}
+                                        <td className="min-w-[110px] whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-neutral-700">
+                                          <div>{formatMoney(q.unitPrice, q.currency)}</div>
+                                          {approx && <div className="text-[11px] text-neutral-400">≈ {approx}</div>}
+                                          <PriceFreshness quote={q} />
+                                        </td>
 
                                       {/* Lead time, judged against the deadline when the backend provides it */}
                                       <td className="px-4 py-3 text-center">

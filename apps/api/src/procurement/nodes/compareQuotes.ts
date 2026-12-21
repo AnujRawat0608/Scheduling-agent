@@ -41,6 +41,21 @@ function daysUntil(requiredBy?: string | null): number | undefined {
   return Math.round((due.getTime() - today.getTime()) / 86_400_000);
 }
 
+// Brands recognised even when no offer lists them. Add the ones your catalog carries.
+const KNOWN_BRANDS = ["SanDisk", "Samsung", "Kingston", "Analog Devices"];
+
+/** Brand and capacity the buyer asked for, read from the line item. */
+function requestedSpecs(liq: LineItemQuotes) {
+  const text = `${liq.lineItem.item} ${liq.lineItem.specifications ?? ""}`;
+  const offerBrands = liq.quotes.map((q) => q.productSpecs?.brand?.trim() ?? "");
+  const brand = [...KNOWN_BRANDS, ...offerBrands].find((b) => {
+    if (!b) return false;
+    const escaped = b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|\\W)${escaped}($|\\W)`, "i").test(text);
+  });
+  return { brand, capacity: text }; // scoreQuotes picks the size (e.g. 64GB) out of the text
+}
+
 /** Score every line item's quotes and cap a display-only top-N. */
 function scoreAllLineItems(
   lineItemQuotes: LineItemQuotes[],
@@ -53,6 +68,7 @@ function scoreAllLineItems(
     const scoredQuotes = scoreQuotes(liq.quotes, liq.lineItem.quantity, rates, BUYER_CURRENCY, {
       ...opts,
       quantityStated: liq.lineItem.quantityStated !== false,
+      requested: requestedSpecs(liq),
     });
     // scoreQuotes already returns on-time quotes first, then by score. Do NOT re-sort by
     // score here, or a cheap late quote would jump back above an on-time one.
@@ -91,6 +107,7 @@ function candidatesFor(liq: LineItemQuotes): Map<string, QuoteScore> {
     if (!isVerifiedQuote(q)) continue;
     // CHANGED (Edit 2): visible in the table, but not orderable, so never part of a plan.
     if (q.meetsMoq === false || q.meetsStock === false) continue;
+        if (q.flags?.includes("spec_mismatch")) continue;
 
     const supplierKey = q.supplierId ?? q.supplierName;
     const used = perSupplier.get(supplierKey) ?? 0;

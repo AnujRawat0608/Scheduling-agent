@@ -18,7 +18,7 @@ export type QuoteSource = "registered" | "web" | "catalog";
 export type SourceMode = "registered" | "both" | "web";
 
 /** Why a web quote is shown with a warning instead of being rejected. */
-export type QuoteFlag = "price_far_from_title" | "title_missing_qualifier" | "different_size" | "out_of_stock" | "price_varies" | "close_match";
+export type QuoteFlag = "price_far_from_title" | "title_missing_qualifier" | "different_size" | "out_of_stock" | "price_varies" | "close_match" | "spec_mismatch" | "specs_unconfirmed" ;
 
 /**
  * Buyer-facing product details taken from a supplier_offers row (see lib/offerSpecs.ts).

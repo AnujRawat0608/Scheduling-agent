@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { formatMoney } from "../../../lib/format";
 import { ThemeToggle } from "../../../components/ThemeToggle";
+import { fetchMyOffers, hasPartNumber } from "../../../lib/supplyChainApi";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -856,6 +857,13 @@ export default function SupplierDashboardPage() {
     enabled: !!supplier,
   });
 
+    // The supplier's own offers (including drafts), used to count how many have a part number.
+  const { data: myOffers } = useQuery({
+    queryKey: ["supplier-offers-mine"],
+    queryFn: fetchMyOffers,
+    enabled: !!supplier,
+  });
+
   const stats: DashboardStats = {
     ...rfqStats,
     activeOrders: ordersData
@@ -968,7 +976,13 @@ export default function SupplierDashboardPage() {
   const pendingCerts = Object.entries(certFiles).filter(([, f]) => f) as [string, File][];
   const hasChanges = isDirty || pendingCerts.length > 0;
 
-  const completeness = useMemo(() => {
+    const partNumbers = useMemo(() => {
+    if (!myOffers) return null; // still loading
+    const active = myOffers.filter((o) => o.status !== "inactive");
+    return { total: active.length, with: active.filter(hasPartNumber).length };
+  }, [myOffers]);
+
+   const completeness = useMemo(() => {
     if (!form) return 0;
     const checks = [
       form.businessName,
@@ -985,8 +999,11 @@ export default function SupplierDashboardPage() {
       form.certifications,
     ];
     const filled = checks.filter((v) => v.trim() !== "").length + (products.length > 0 ? 1 : 0);
-    return Math.round((filled / (checks.length + 1)) * 100);
-  }, [form, products]);
+    // Share of products with a part number. Left out while loading or when there are no products.
+    const partShare = partNumbers && partNumbers.total > 0 ? partNumbers.with / partNumbers.total : null;
+    const denominator = checks.length + 1 + (partShare === null ? 0 : 1);
+    return Math.round(((filled + (partShare ?? 0)) / denominator) * 100);
+  }, [form, products, partNumbers]);
 
   const health = useMemo(() => {
     if (!form) return null;
@@ -1495,7 +1512,26 @@ export default function SupplierDashboardPage() {
                           </button>
                         )}
                       </li>
+
+
+
                     ))}
+
+                    {partNumbers && partNumbers.total > 0 && (
+                      <li className="flex items-center justify-between">
+                        <span className="text-slate-300">Part numbers</span>
+                        {partNumbers.with === partNumbers.total ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
+                            <Check size={13} /> Complete
+                          </span>
+                        ) : (
+                          <Link href="/supply-chain" className="font-semibold text-blue-300 hover:underline">
+                            {partNumbers.with} / {partNumbers.total} · Finish
+                          </Link>
+                        )}
+                      </li>
+                    )}
+
                     <li className="flex items-center justify-between">
                       <span className="text-slate-300">Certifications</span>
                       <span

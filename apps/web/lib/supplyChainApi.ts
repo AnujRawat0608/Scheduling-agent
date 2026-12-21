@@ -69,6 +69,13 @@ export function resolveImageUrl(url: string): string {
   return url.startsWith("http") ? url : `${API_ORIGIN}${url}`;
 }
 
+/** True when the offer has a part number the search can match: the MPN field, or the old "Part number (MPN)" spec row. */
+export function hasPartNumber(o: Pick<SupplierOffer, "mpn" | "specs">): boolean {
+  if (o.mpn?.trim()) return true;
+  const spec = o.specs?.["Part number (MPN)"];
+  return typeof spec === "string" && spec.trim() !== "";
+}
+
 /** Public catalog for buyers: active offers only. */
 export async function listSupplyChainOffers(): Promise<SupplierOffer[]> {
   const res = await fetch(`${API_BASE}/supply-chain`);

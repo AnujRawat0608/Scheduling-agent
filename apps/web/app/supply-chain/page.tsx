@@ -31,6 +31,7 @@ import {
   listSupplyChainOffers,
   deleteSupplyChainOffer,
   resolveImageUrl,
+  hasPartNumber,
   type SupplierOffer,
 } from "../../lib/supplyChainApi";
 
@@ -661,6 +662,23 @@ export default function SupplyChainPage() {
                                     {o.category}
                                   </span>
                                 )}
+
+                                {o.mpn?.trim() ? (
+                                  <div className="mt-1.5 text-[11px] text-neutral-400">
+                                    Part no. <span className="font-mono text-neutral-600">{o.mpn}</span>
+                                  </div>
+                                ) : !hasPartNumber(o) ? (
+                                  <div className="mt-1.5">
+                                    <Link
+                                      href={`/supply-chain/new?edit=${o.id}`}
+                                      className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 transition hover:bg-amber-100"
+                                    >
+                                      <Plus size={10} />
+                                      Add part number
+                                    </Link>
+                                  </div>
+                                ) : null}
+
                                 {o.specs && Object.keys(o.specs).length > 0 && (
                                   <div className="mt-1.5 flex flex-wrap gap-1">
                                     {Object.entries(o.specs).map(([k, v]) => (

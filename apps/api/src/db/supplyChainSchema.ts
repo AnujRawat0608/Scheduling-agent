@@ -45,7 +45,7 @@ export const supplierOffers = pgTable(
     quantityAvailable: integer("quantity_available").notNull(),
     aiScore: integer("ai_score"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
-    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+        updatedAt: timestamp("updated_at").defaultNow().notNull().$onUpdate(() => new Date()),
     specs: jsonb("specs"),
     unitOfMeasure: text("unit_of_measure").notNull().default("piece"),
     taxType: text("tax_type"),
