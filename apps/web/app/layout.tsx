@@ -183,11 +183,16 @@ function ShellSwitch({ children }: { children: React.ReactNode }) {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
-        <style dangerouslySetInnerHTML={{ __html: SUPPLIER_DASH_DARK_CSS }} />
-      </head>
+  <html lang="en" suppressHydrationWarning>
+  <head>
+    <meta
+      name="google-site-verification"
+      content="55EGkkT8lg8lZE_lq_PrqoeUw03p1h0PUj8JWFtjM58"
+    />
+
+    <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+    <style dangerouslySetInnerHTML={{ __html: SUPPLIER_DASH_DARK_CSS }} />
+  </head>
       <body>
         <Providers>
           <SidebarProvider>
