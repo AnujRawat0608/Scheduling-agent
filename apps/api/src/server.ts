@@ -26,6 +26,7 @@ import { tariffRouter } from "./routes/tariff.js";
 import { rfqRevisionRouter } from "./routes/rfqRevision.js";
 import { supplierTrustRouter } from "./routes/supplierTrust.js";
 import { warmSeedCatalogs } from "./procurement/lib/webSourcing/seedSuppliers.js"; // adjust the path
+import { messagesRouter } from "./routes/messages.js";
 void warmSeedCatalogs();
 
 
@@ -88,6 +89,7 @@ app.use("/api/rfq-orders", rfqRevisionRouter);
 app.use("/api", tariffRouter);
 app.use("/api", supplierTrustRouter);
 app.use("/api", supplierOrdersRouter); 
+app.use("/api/conversations", messagesRouter);
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 

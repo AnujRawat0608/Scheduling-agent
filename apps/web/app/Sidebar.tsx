@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { headerVisible, sidebarVisible } from "./navConfig";
+import { useMailLink } from "../lib/useMailLink";
 
 type NavItem = {
   id: string;
@@ -148,6 +149,21 @@ export function SidebarMenuButton() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "";
   const { collapsed, toggleCollapsed, mobileOpen, setMobileOpen } = useSidebar();
+  const mail = useMailLink();
+
+  // Swap the fixed Mail item for BMail or SMail, or remove it when logged out.
+  const items = ITEMS.flatMap((item) => {
+    if (item.id !== "mail") return [item];
+    if (!mail) return [];
+    return [
+      {
+        ...item,
+        label: mail.label,
+        href: mail.href,
+        isActive: (p: string) => p.startsWith(mail.href),
+      },
+    ];
+  });
 
   // Close the drawer after navigating.
   useEffect(() => {
@@ -189,7 +205,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         } md:translate-x-0 ${collapsed ? "md:w-16" : "md:w-56"}`}
       >
         <nav className="flex-1 space-y-1 overflow-y-auto p-2">
-          {ITEMS.map(({ id, label, Icon, href, isActive }) => {
+          {items.map(({ id, label, Icon, href, isActive }) => {
             const active = isActive(pathname);
             return (
               <Link
