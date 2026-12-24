@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import type { QuoteScore } from "../lib/procurementApi";
 import { useSupplierTrust } from "../lib/supplierTrustApi";
-import { formatMoney } from "../lib/format";
 import { compareSpecs, type SpecSource } from "../lib/specCompare";
 
 type Quote = QuoteScore & SpecSource & { moq?: number; quantityAvailable?: number };
 type Trust = NonNullable<ReturnType<typeof useSupplierTrust>["data"]>;
+type SpecStatus = "match" | "mismatch" | "unconfirmed";
 
 function TrustLoader({ id, onLoad }: { id: string; onLoad: (id: string, t: Trust) => void }) {
   const { data } = useSupplierTrust(id);
@@ -30,8 +30,38 @@ function trustInfo(t?: Trust) {
   };
 }
 
+const sizes = (text: string) =>
+  (text.match(/\d+(\.\d+)?\s*[GT]B\b/gi) ?? []).map((s) => s.replace(/\s+/g, "").toUpperCase());
+
+const specValue = (q: Quote, name: string) =>
+  String(Object.entries(q.specs ?? {}).find(([k]) => k.toLowerCase() === name)?.[1] ?? "")
+    .trim()
+    .toLowerCase();
+
+/**
+ * Checks storage size and brand against the requested item text.
+ * A brand counts as requested only if some offer lists it and the item text contains it.
+ * Items with neither a size nor a known brand can't be checked, so they are not blocked.
+ */
+function checkSpecs(q: Quote, item: string, allQuotes: Quote[]): SpecStatus {
+  const wantedBrand = allQuotes
+    .map((o) => specValue(o, "brand"))
+    .find((b) => b && item.toLowerCase().includes(b));
+  const wantedSizes = sizes(item);
+  const offeredSizes = sizes(Object.values(q.specs ?? {}).join(" | "));
+  const brand = specValue(q, "brand");
+
+  if (wantedBrand && brand && brand !== wantedBrand) return "mismatch";
+
+  const sizeMissing = wantedSizes.some((s) => !offeredSizes.includes(s));
+  if (sizeMissing && wantedSizes.length === 1 && offeredSizes.length > 0) return "mismatch";
+
+  if (sizeMissing || (wantedBrand && !brand)) return "unconfirmed";
+  return "match";
+}
+
 export function SupplierAnalysis({
-  quotes, item, quantity, quantityStated, show, isRecommended,
+  quotes, item, quantity, quantityStated, show, isRecommended, specStatus,
 }: {
   quotes: Quote[];
   item: string;
@@ -40,6 +70,8 @@ export function SupplierAnalysis({
   quantityStated?: boolean;
   show: (amount: number, from: string) => string;
   isRecommended: (q: QuoteScore) => boolean;
+  /** Optional: overrides the built-in size and brand check. */
+  specStatus?: (q: QuoteScore) => SpecStatus;
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +85,7 @@ export function SupplierAnalysis({
   const currency = quotes[0].buyerCurrency;
   const rows = quotes.map((q) => {
     const total = q.pricing?.converted.total ?? q.totalCost;
+    const spec = specStatus ? specStatus(q) : checkSpecs(q, item, quotes);
     const problems: string[] = [];
     const notes: string[] = [];
     if (total === null) problems.push("no total");
@@ -61,34 +94,47 @@ export function SupplierAnalysis({
     if (q.meetsStock === false) problems.push("not enough stock");
     // Below MOQ is a problem (not a note) so the supplier can't be named the best offer.
     if (q.meetsMoq === false) problems.push(`MOQ is ${q.moq}`);
+    if (spec === "mismatch") problems.push("doesn't match the request");
+    if (spec === "unconfirmed") problems.push("specs not confirmed");
     if (q.meetsDeadline === false) notes.push("misses deadline");
     if (q.shippingKnown === false) notes.push("shipping not quoted");
     const info = trustInfo(q.supplierId ? trust[q.supplierId] : undefined);
-    return { q, total, problems, notes, info };
+    return { q, total, spec, problems, notes, info };
   });
 
-  const specRows = compareSpecs(quotes);
+  const specRows = compareSpecs(quotes).filter((s) => s.values.some((v) => v !== "Unknown"));
   const eligible = rows.filter((r) => !r.problems.length).sort((a, b) => a.total! - b.total!);
   const [best, next] = eligible;
   const totals = rows.flatMap((r) => (r.total === null ? [] : [r.total]));
-  const suspicious = totals.length > 1 && Math.max(...totals) > 5 * Math.min(...totals);
+
+  // Ignore wrong products when judging whether prices look odd
+  const comparable = rows.filter((r) => r.total !== null && r.spec !== "mismatch");
+  const prices = comparable.map((r) => r.total!);
+  const suspicious = prices.length > 1 && Math.max(...prices) > 5 * Math.min(...prices);
+  const names = comparable.map((r) => r.q.supplierName).join(" and ");
 
   const points: string[] = [];
   if (!best) {
-    points.push("No offer passes the stock, minimum order and pricing checks.");
+    points.push(
+      comparable.length
+        ? `Verdict: don't order yet. Let the agent confirm specs, price and stock with ${names}. It will get back to you as soon as possible.`
+        : "Verdict: no offer passes the checks. Search for more suppliers.",
+    );
   } else if (suspicious) {
     points.push(
-      `Verdict: confirm ${best.q.supplierName}'s unit price of ${formatMoney(best.q.unitPrice, best.q.currency)} before ordering. Offers differ by more than 5x, so savings aren't shown.`,
+      `Verdict: don't order yet. Prices differ by more than 5x, so let the agent confirm them with ${names}. It will get back to you as soon as possible.`,
     );
   } else if (next) {
     const saved = next.total! - best.total!;
     const pct = next.total ? ((saved / next.total) * 100).toFixed(1) : "0";
     points.push(`${best.q.supplierName} saves ${show(saved, currency)} (${pct}%) against ${next.q.supplierName}.`);
+  } else {
+    points.push(`${best.q.supplierName} is the only offer that passes all checks.`);
   }
 
   if (best) {
     for (const r of rows) {
-      if (r === best) continue;
+      if (r === best || r.spec === "mismatch") continue;
       const { provided, total, verified } = r.info;
       if (provided !== null && best.info.provided !== null && provided > best.info.provided) {
         points.push(
@@ -149,7 +195,8 @@ export function SupplierAnalysis({
             ? null
             : { formula: `F${n}-MIN($F$2:$F$${last})`, result: r.total - lowest },
           r.q.leadTimeDays,
-          isRecommended(r.q) ? "Yes" : "No",
+          // Never mark an offer that failed a check, or any offer while prices are in doubt.
+          isRecommended(r.q) && !r.problems.length && !suspicious ? "Yes" : "No",
           [...r.problems, ...r.notes].join(", "),
           r.info.verified,
           r.info.provided === null ? "Unknown" : `${r.info.provided} of ${r.info.total}`,
@@ -189,6 +236,7 @@ export function SupplierAnalysis({
       {quotes.map((q, i) =>
         q.supplierId ? <TrustLoader key={`${q.supplierId}-${i}`} id={q.supplierId} onLoad={onLoad} /> : null,
       )}
+      <p className="font-medium text-neutral-800">{points[0]}</p>
       <div className="flex gap-2">
         <button
           onClick={() => setOpen((o) => !o)}
@@ -246,7 +294,7 @@ export function SupplierAnalysis({
                 </tbody>
               </table>
               <p className="px-3 py-2 text-[11px] text-neutral-500">
-                Highlighted values differ between suppliers. Grey "Unknown" means the supplier didn't provide it.
+                Highlighted values differ between suppliers. Grey &quot;Unknown&quot; means the supplier didn&apos;t provide it.
               </p>
             </>
           )}

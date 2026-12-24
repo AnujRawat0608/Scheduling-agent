@@ -25,6 +25,7 @@ import { RequestComposer } from "../../../components/RequestComposer";
 import { RfqFormModal } from "./_components/RfqFormModal";
 import { SupplierAnalysis } from "../../../components/SupplierAnalysis";
 import { ProductSpecsCell } from "../../../components/ProductSpecsCell";
+import { ChatWithSupplierButton } from "../../../components/ChatWithSupplierButton";
 
 
 
@@ -1277,6 +1278,10 @@ function NewProcurementInner() {
                                               ) : null}
                                             </>
                                           )}
+                                          {!isGuest && q.supplierId && (
+                                              <ChatWithSupplierButton supplierId={q.supplierId} item={liq.lineItem.item} />
+                                            )}    
+
                                           {href && (
                                             <a
                                               href={href}

@@ -107,7 +107,7 @@ function candidatesFor(liq: LineItemQuotes): Map<string, QuoteScore> {
     if (!isVerifiedQuote(q)) continue;
     // CHANGED (Edit 2): visible in the table, but not orderable, so never part of a plan.
     if (q.meetsMoq === false || q.meetsStock === false) continue;
-        if (q.flags?.includes("spec_mismatch")) continue;
+        if (q.flags?.includes("spec_mismatch") || q.flags?.includes("specs_unconfirmed")) continue;
 
     const supplierKey = q.supplierId ?? q.supplierName;
     const used = perSupplier.get(supplierKey) ?? 0;

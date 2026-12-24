@@ -49,6 +49,7 @@ function specFlags(q: SupplierQuote, wanted?: RequestedSpecs): QuoteFlag[] {
 }
 
 const isMismatch = (q: SupplierQuote) => !!q.flags?.includes("spec_mismatch");
+const isUnconfirmed = (q: SupplierQuote) => !!q.flags?.includes("specs_unconfirmed");
 
 export function scoreQuotes(
   quotes: SupplierQuote[],
@@ -99,12 +100,15 @@ export function scoreQuotes(
   const priceable = prepared.filter((p) => p.pricing);
   if (priceable.length === 0) return prepared.map(unscored);
 
-  // Baselines: prefer the right product, then quotes the buyer could actually order, then verified ones.
-  // A wrong product or a below-MOQ price must not become "the cheapest" for everyone else.
+  // Baselines: prefer the right product, then confirmed specs, then quotes the buyer could
+  // actually order, then verified ones. A wrong or unconfirmed product, or a below-MOQ price,
+  // must not become "the cheapest" for everyone else.
   const matching = priceable.filter((p) => !isMismatch(p.q));
   const candidates = matching.length > 0 ? matching : priceable;
-  const orderable = candidates.filter((p) => p.meetsStock && p.meetsMoq);
-  const pool = orderable.length > 0 ? orderable : candidates;
+  const confirmed = candidates.filter((p) => !isUnconfirmed(p.q));
+  const checked = confirmed.length > 0 ? confirmed : candidates;
+  const orderable = checked.filter((p) => p.meetsStock && p.meetsMoq);
+  const pool = orderable.length > 0 ? orderable : checked;
   const verifiedPool = pool.filter((p) => isVerifiedQuote(p.q));
   const baseline = verifiedPool.length > 0 ? verifiedPool : pool;
   const minPrice = Math.min(...baseline.map((p) => p.pricing!.converted.total));
@@ -125,10 +129,11 @@ export function scoreQuotes(
 
     const parts: string[] = [];
     if (isMismatch(p.q)) parts.push("specs differ from your request");
+    if (isUnconfirmed(p.q)) parts.push("specs not confirmed");
     parts.push(
-      total < minPrice && isMismatch(p.q)
+      total < minPrice
         ? "lower price"
-        : total <= minPrice
+        : total === minPrice
           ? "Cheapest"
           : `${(((total - minPrice) / minPrice) * 100).toFixed(0)}% above cheapest`
     );
@@ -169,8 +174,9 @@ export function scoreQuotes(
     };
   });
 
-  // 1) priced before unpriced, 2) matching specs before mismatched, 3) orderable (MOQ + stock ok)
-  // before not, 4) on-time before late, 5) higher score, 6) ties: lower price, then faster.
+  // 1) priced before unpriced, 2) matching specs before mismatched, 3) confirmed before
+  // unconfirmed, 4) orderable (MOQ + stock ok) before not, 5) on-time before late,
+  // 6) higher score, 7) ties: lower price, then faster.
   const canOrder = (s: QuoteScore) => s.meetsMoq !== false && s.meetsStock !== false;
   scored.sort((a, b) => {
     const aValid = a.score >= 0;
@@ -178,6 +184,8 @@ export function scoreQuotes(
     if (aValid !== bValid) return aValid ? -1 : 1;
 
     if (isMismatch(a) !== isMismatch(b)) return isMismatch(a) ? 1 : -1;
+
+    if (isUnconfirmed(a) !== isUnconfirmed(b)) return isUnconfirmed(a) ? 1 : -1;
 
     if (canOrder(a) !== canOrder(b)) return canOrder(a) ? -1 : 1;
 
@@ -189,12 +197,13 @@ export function scoreQuotes(
     return (a.totalCost ?? Infinity) - (b.totalCost ?? Infinity) || a.leadTimeDays - b.leadTimeDays;
   });
 
-  // Only a verified, on-time, orderable quote with matching specs can be "best"
+  // Only a verified, on-time, orderable quote with matching, confirmed specs can be "best"
   // (best quotes feed plans and orders).
   const best = scored.find(
     (s) =>
       s.score >= 0 &&
       !isMismatch(s) &&
+      !isUnconfirmed(s) &&
       isVerifiedQuote(s) &&
       (s.meetsDeadline ?? true) &&
       canOrder(s)
