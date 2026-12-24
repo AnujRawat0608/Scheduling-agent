@@ -15,16 +15,18 @@ function todayIso() {
 export type RfqFormValues = Omit<RfqRequestInput, "lineItemIndex" | "supplierId" | "offerItem">;
 
 export function RfqFormModal({
-  q, item, defaultQty, qtyStated, defaultDate, sending, error, onSubmit, onClose,
+  q, item, defaultQty, qtyStated, defaultDate, defaultCity, defaultPincode, sending, error, onSubmit, onClose,
 }: {
   q: QuoteScore;
   item: string;
   defaultQty: number;
   qtyStated: boolean;
   defaultDate?: string;
+  defaultCity?: string;
+  defaultPincode?: string;
   sending: boolean;
   error: string | null;
-  onSubmit: (v: RfqFormValues) => void;
+  onSubmit: (v: RfqFormValues, files: File[]) => void;
   onClose: () => void;
 }) {
   // If the buyer never gave a quantity, don't pre-fill "1": make them choose.
@@ -32,6 +34,11 @@ export function RfqFormModal({
   const [date, setDate] = useState(defaultDate ?? "");
   const [target, setTarget] = useState("");
   const [max, setMax] = useState("");
+  const [city, setCity] = useState(defaultCity ?? "");
+  const [pincode, setPincode] = useState(defaultPincode ?? "");
+  const [replyBy, setReplyBy] = useState("");
+  const [alternatives, setAlternatives] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
 
   // Pre-fill the reason and a note when the request doesn't fit the supplier's MOQ or stock.
   const belowMoq = qtyStated && q.meetsMoq === false;
@@ -56,6 +63,9 @@ export function RfqFormModal({
     const quantity = Number(qty);
     if (!Number.isInteger(quantity) || quantity < 1) return setLocalError("Enter a whole-number quantity.");
     if (date && date < todayIso()) return setLocalError("The need-by date is in the past.");
+    if (replyBy && replyBy < todayIso()) return setLocalError("The reply-by date is in the past.");
+    if (replyBy && date && replyBy > date) return setLocalError("Reply-by can't be after the need-by date.");
+    if (!city.trim() || !pincode.trim()) return setLocalError("Enter the delivery city and pincode.");
     const t = target.trim() ? Number(target) : undefined;
     const m = max.trim() ? Number(max) : undefined;
     if (t !== undefined && !(t > 0)) return setLocalError("Target price must be more than 0.");
@@ -67,9 +77,13 @@ export function RfqFormModal({
       requiredBy: date || undefined,
       targetUnitPrice: t,
       maxUnitPrice: m,
+      deliveryCity: city.trim(),
+      deliveryPincode: pincode.trim(),
+      replyBy: replyBy || undefined,
+      alternativesAccepted: alternatives,
       reasons,
       notes: notes.trim() || undefined,
-    });
+    }, reasons.includes("Customization") ? files : []);
   }
 
   const input =
@@ -130,6 +144,36 @@ export function RfqFormModal({
               <input type="date" className={input} min={todayIso()} value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
             <div>
+              <label className={label}>Delivery city</label>
+              <input className={input} value={city} onChange={(e) => setCity(e.target.value)} />
+            </div>
+            <div>
+              <label className={label}>Pincode</label>
+              <input className={input} maxLength={12} value={pincode} onChange={(e) => setPincode(e.target.value)} />
+            </div>
+            <div>
+              <label className={label}>Reply by, optional</label>
+              <input
+                type="date"
+                className={input}
+                min={todayIso()}
+                max={date || undefined}
+                value={replyBy}
+                onChange={(e) => setReplyBy(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className={label}>Alternatives accepted?</label>
+              <select
+                className={input}
+                value={alternatives ? "yes" : "no"}
+                onChange={(e) => setAlternatives(e.target.value === "yes")}
+              >
+                <option value="no">No, exact part only</option>
+                <option value="yes">Yes, equivalents are fine</option>
+              </select>
+            </div>
+            <div>
               <label className={label}>Target unit price ({q.currency}), optional</label>
               <input className={input} inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} />
               <p className="mt-1 text-[10px] text-neutral-400">Shared with the supplier.</p>
@@ -161,6 +205,24 @@ export function RfqFormModal({
               })}
             </div>
           </div>
+
+          {reasons.includes("Customization") && (
+            <div>
+              <label className={label}>Drawings, optional (PDF, DWG, STEP, STL, IGES)</label>
+              <input
+                type="file"
+                multiple
+                accept=".pdf,.dwg,.step,.stp,.stl,.iges,.igs"
+                onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 20))}
+                className="text-xs"
+              />
+              {files.length > 0 && (
+                <p className="mt-1 text-[10px] text-neutral-500">
+                  Selected: {files.map((f) => f.name).join(", ")}
+                </p>
+              )}
+            </div>
+          )}
 
           <div>
             <label className={label}>Notes for the supplier, optional</label>

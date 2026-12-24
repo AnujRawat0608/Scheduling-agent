@@ -313,6 +313,10 @@ export interface RfqRequestInput {
   maxUnitPrice?: number; // private to the buyer
   reasons?: string[];
   notes?: string;
+    deliveryCity?: string;
+  deliveryPincode?: string;
+  replyBy?: string; // YYYY-MM-DD
+  alternativesAccepted?: boolean;
 }
 
 export async function requestQuoteFromSupplier(id: string, input: RfqRequestInput) {
@@ -412,4 +416,15 @@ export async function orderFromCatalog(
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't place the order");
   return res.json();
+}
+
+export async function uploadRfqFiles(rfqId: string, files: File[]) {
+  const body = new FormData();
+  files.forEach((f) => body.append("files", f));
+  const res = await fetch(`${API_BASE}/rfqs/${rfqId}/attachments`, {
+    method: "POST",
+    headers: { ...authHeaders() },
+    body,
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't upload the files");
 }

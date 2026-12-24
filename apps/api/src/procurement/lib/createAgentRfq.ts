@@ -103,7 +103,10 @@ export async function createAgentRfq(input: {
   requester: { name: string; email: string };
   requiredBy?: string;
   /** Buyer-entered RFQ: the supplier sets the price. Absent = the automated, fixed-price RFQ. */
-  custom?: { requiredBy?: string; targetUnitPrice?: number; reasons?: string[]; notes?: string };
+    custom?: {
+    requiredBy?: string; targetUnitPrice?: number; reasons?: string[]; notes?: string;
+    deliveryCity?: string; deliveryPincode?: string; replyBy?: string; alternativesAccepted?: boolean;
+  };
 }): Promise<AgentRfqResult> {
   const { taskId, procurerId, leg, legIndex, requester, requiredBy, custom } = input;
   const supplierId = leg.supplierId as string; // non-null: the caller rejects legs without one
@@ -223,9 +226,16 @@ export async function createAgentRfq(input: {
   }
 
   const cur = first?.currency ?? rfqCurrency ?? "";
+  const deliveryAddress = [oneLine(custom?.deliveryCity, 80), oneLine(custom?.deliveryPincode, 12)]
+    .filter(Boolean)
+    .join(" - ");
+
   const customNotes = oneLine(
     [
       "Custom request from the buyer. Please quote your own price.",
+      deliveryAddress ? `Deliver to: ${deliveryAddress}.` : null,
+      custom?.alternativesAccepted === true ? "Equivalent alternatives are accepted." : null,
+      custom?.alternativesAccepted === false ? "Exact part only, no alternatives." : null,
       custom?.reasons?.length ? `Reason: ${custom.reasons.join(", ")}.` : null,
       custom?.targetUnitPrice ? `Target unit price: ${cur} ${custom.targetUnitPrice}.` : null,
       first ? `Your listing: ${cur} ${round2(first.unitPrice)}, ${first.leadTimeDays} days, MOQ ${first.moq}.` : null,
@@ -233,7 +243,7 @@ export async function createAgentRfq(input: {
     ]
       .filter(Boolean)
       .join(" "),
-    500
+    800
   );
   const notes = custom
     ? customNotes
@@ -242,8 +252,8 @@ export async function createAgentRfq(input: {
         500
       );
 
-  const dueDate = new Date();
-  dueDate.setDate(dueDate.getDate() + REPLY_WITHIN_DAYS);
+  const dueDate = parseLocalDate(custom?.replyBy) ?? new Date();
+  if (!custom?.replyBy) dueDate.setDate(dueDate.getDate() + REPLY_WITHIN_DAYS);
 
   let rfq;
   try {
@@ -259,6 +269,7 @@ export async function createAgentRfq(input: {
         status: "sent",
         currency: rfqCurrency,
         dueDate,
+        deliveryAddress: deliveryAddress || null,
         requiredDeliveryDate: parseLocalDate(custom?.requiredBy ?? requiredBy),
         lineItems,
         notes,

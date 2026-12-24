@@ -456,8 +456,6 @@ const validMoney = (v: unknown): number | null => {
 // while the maximum price stays private (it is only saved on the buyer's side).
 procurementRouter.post("/procurement/:id/rfq", requireProcurerAuth, blockGuests, async (req, res) => {
   try {
-    console.log("RFQ ROUTE v2, body:", req.body); // temporary: remove once you've confirmed this route runs
-
     let task: typeof procurementTasks.$inferSelect | null;
     try { task = await loadOwnedTask(req.params.id, req.procurer!.email); } catch { task = null; }
     if (!task) return res.status(404).json({ error: "not found" });
@@ -504,6 +502,22 @@ procurementRouter.post("/procurement/:id/rfq", requireProcurerAuth, blockGuests,
       : [];
     const notes = typeof b.notes === "string" ? b.notes.trim().slice(0, 300) : "";
 
+    let replyBy: string | undefined;
+    if (b.replyBy) {
+      if (typeof b.replyBy !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(b.replyBy) || isPastDate(b.replyBy)) {
+        return res.status(400).json({ error: "The reply-by date is invalid or in the past" });
+      }
+      if (requiredBy && b.replyBy > requiredBy) {
+        return res.status(400).json({ error: "Reply-by can't be after the need-by date" });
+      }
+      replyBy = b.replyBy;
+    }
+
+    const deliveryCity = typeof b.deliveryCity === "string" ? b.deliveryCity.trim().slice(0, 80) : "";
+    const deliveryPincode = typeof b.deliveryPincode === "string" ? b.deliveryPincode.trim().slice(0, 12) : "";
+    const alternativesAccepted =
+      typeof b.alternativesAccepted === "boolean" ? b.alternativesAccepted : undefined;
+
     const r = task.request as ProcurementRequest;
     const result = await createAgentRfq({
       taskId: task.id,
@@ -518,7 +532,10 @@ procurementRouter.post("/procurement/:id/rfq", requireProcurerAuth, blockGuests,
       legIndex: lineItemIndex,
       requester: { name: r.requesterName, email: r.requesterEmail },
       requiredBy: r.requiredBy,
-      custom: { requiredBy, targetUnitPrice, reasons, notes },
+      custom: {
+        requiredBy, targetUnitPrice, reasons, notes,
+        deliveryCity, deliveryPincode, replyBy, alternativesAccepted,
+      },
     });
 
     // The page reads RFQ progress from the graph state, so record this RFQ there too.

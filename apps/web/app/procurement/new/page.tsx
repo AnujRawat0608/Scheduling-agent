@@ -33,6 +33,7 @@ import {
   createProcurementTask,
   fetchProcurementTask,
   requestQuoteFromSupplier,
+  uploadRfqFiles,
   type QuoteScore,
   type FulfillmentPlan,
   type FulfillmentLeg,
@@ -1509,15 +1510,28 @@ function NewProcurementInner() {
           defaultQty={rfqForm.qty}
           qtyStated={rfqForm.stated}
           defaultDate={state?.request?.requiredBy}
+          defaultCity={buyer?.city ?? ""}
+          defaultPincode={buyer?.pincode ?? ""}
           sending={sendRfq.isPending}
           error={sendRfq.isError ? (sendRfq.error as Error).message : null}
           onClose={() => { sendRfq.reset(); setRfqForm(null); }}
-          onSubmit={(v) =>
-            sendRfq.mutate(
-              { lineItemIndex: rfqForm.i, supplierId: rfqForm.q.supplierId as string, offerItem: rfqForm.q.offerItem, ...v },
-              { onSuccess: () => setRfqForm(null) }
-            )
-          }
+         onSubmit={(v, files) =>
+          sendRfq.mutate(
+            { lineItemIndex: rfqForm.i, supplierId: rfqForm.q.supplierId as string, offerItem: rfqForm.q.offerItem, ...v },
+            {
+              onSuccess: async (res) => {
+                setRfqForm(null);
+                if (files.length === 0) return;
+                try {
+                  if (!res.rfqId) throw new Error("no RFQ ID was returned");
+                  await uploadRfqFiles(res.rfqId, files);
+                } catch (err) {
+                  window.alert(`RFQ sent, but the files didn't upload: ${(err as Error).message}`);
+                }
+              },
+            }
+          )
+        }
         />
       )}
     </main>

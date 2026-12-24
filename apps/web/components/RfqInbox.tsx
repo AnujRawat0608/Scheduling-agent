@@ -927,6 +927,22 @@ export function RfqInbox({ limit, viewAllHref, showTabs = false }: RfqInboxProps
                       <dd className="text-slate-800">{rfq.deliveryAddress}</dd>
                     </div>
                   )}
+
+                  {(() => {
+                        // Read only the server's part of the notes, not what the buyer typed.
+                        const system = rfq.notes?.split("Buyer notes:")[0] ?? "";
+                        const answer = system.includes("Exact part only, no alternatives.")
+                          ? "No, exact part only"
+                          : system.includes("Equivalent alternatives are accepted.")
+                            ? "Yes, equivalents are fine"
+                            : null;
+                        return answer ? (
+                          <div>
+                            <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Alternatives accepted</dt>
+                            <dd className="text-slate-800">{answer}</dd>
+                          </div>
+                        ) : null;
+                      })()}
                   {rfq.notes && (
                     <div className="sm:col-span-2">
                       <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Notes</dt>
