@@ -7,6 +7,7 @@ import { supplierOrders, suppliers } from "../db/suppliersSchema.js";
 import { procurers } from "../db/procurersSchema.js";
 import { requireSupplierAuth } from "../agent/lib/supplierAuth.js";
 import { requireProcurerAuth } from "../agent/lib/procurerAuth.js";
+import { notifyNewMessage } from "../lib/messageNotifications.js";
 
 export const messagesRouter = Router();
 
@@ -68,6 +69,7 @@ function mount(side: Side, auth: RequestHandler) {
         return {
           id: c.id,
           subject: c.subject,
+          supplierId: c.supplierId,
           orderId: c.orderId,
           lastMessageAt: c.lastMessageAt,
           with: side === "buyer" ? supplierName : buyerName,
@@ -89,10 +91,10 @@ function mount(side: Side, auth: RequestHandler) {
 
     router.post("/", safe(async (req, res) => {
       const { supplierId, orderId } = req.body ?? {};
-      const subject = clean(req.body?.subject, 200);
+      const subject = clean(req.body?.subject, 200) || "Direct message";
       const body = clean(req.body?.message, 5000);
-      if (!isId(supplierId) || !subject || !body || (orderId && !isId(orderId))) {
-        return res.status(400).json({ error: "supplierId, subject and message are required" });
+      if (!isId(supplierId) || !body || (orderId && !isId(orderId))) {
+        return res.status(400).json({ error: "supplierId and message are required" });
       }
 
       const [me] = await db.select().from(procurers).where(eq(procurers.id, myId(req)!)).limit(1);
@@ -120,6 +122,29 @@ function mount(side: Side, auth: RequestHandler) {
       }
 
       const now = new Date();
+
+      // One chat per buyer and supplier: continue it if it exists.
+      const [existing] = await db
+        .select()
+        .from(conversations)
+        .where(and(eq(conversations.procurerId, me.id), eq(conversations.supplierId, supplierId)))
+        .orderBy(desc(conversations.lastMessageAt))
+        .limit(1);
+      if (existing) {
+        await db.transaction(async (tx) => {
+          await tx.insert(messages).values({ conversationId: existing.id, senderType: "buyer", body, createdAt: now });
+          await tx
+            .update(conversations)
+            .set({ lastMessageAt: now, buyerReadAt: now, ...(orderId ? { orderId } : {}) })
+            .where(eq(conversations.id, existing.id));
+        });
+        const readAt = existing.supplierReadAt;
+        if (readAt && readAt >= existing.lastMessageAt) {
+          void notifyNewMessage({ procurerId: me.id, supplierId, subject }, "buyer");
+        }
+        return res.status(200).json({ id: existing.id });
+      }
+
       const id = await db.transaction(async (tx) => {
         const [c] = await tx
           .insert(conversations)
@@ -135,6 +160,7 @@ function mount(side: Side, auth: RequestHandler) {
         await tx.insert(messages).values({ conversationId: c.id, senderType: "buyer", body, createdAt: now });
         return c.id;
       });
+      void notifyNewMessage({ procurerId: me.id, supplierId, subject }, "buyer");
       res.status(201).json({ id });
     }));
   }
@@ -177,6 +203,10 @@ function mount(side: Side, auth: RequestHandler) {
           ...(side === "buyer" ? { buyerReadAt: now } : { supplierReadAt: now }),
         })
         .where(eq(conversations.id, c.id));
+
+      // One email per batch: skip if the other side already has something unread.
+      const theirReadAt = side === "buyer" ? c.supplierReadAt : c.buyerReadAt;
+      if (theirReadAt && theirReadAt >= c.lastMessageAt) void notifyNewMessage(c, side);
     }
     res.status(201).json({ message });
   }));

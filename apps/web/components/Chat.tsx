@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
-import { Send, SquarePen, ArrowLeft, Search } from "lucide-react";
+import { Send, Plus, ArrowLeft, Search } from "lucide-react";
 import type { Conversation, Message } from "../lib/messagesApi";
 
 type Api = {
@@ -34,7 +34,10 @@ function Avatar({ name }: { name: string }) {
 export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: Api }) {
   const params = useSearchParams();
   const canStart = side === "buyer";
-  const [composing, setComposing] = useState(canStart && params.get("compose") === "1");
+  const [draft, setDraft] = useState<{ id: string; name: string } | null>(null); // no messages yet
+  const [picking, setPicking] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const picked = useRef(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -42,11 +45,6 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
   const [search, setSearch] = useState("");
   const [text, setText] = useState("");
   const [internal, setInternal] = useState(false);
-  const [form, setForm] = useState({
-    supplierId: params.get("supplierId") ?? "",
-    subject: params.get("subject") ?? "",
-    message: params.get("body") ?? "",
-  });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const current = useRef<string | null>(null);
@@ -56,6 +54,7 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
 
   const refresh = useCallback(async () => {
     setConversations(await api.listConversations());
+    setLoaded(true);
     const id = current.current;
     if (!id) return;
     const rows = await api.listMessages(id);
@@ -88,7 +87,8 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
   async function open(id: string) {
     current.current = id;
     setSelected(id);
-    setComposing(false);
+    setDraft(null);
+    setPicking(false);
     setThread([]);
     setText("");
     setInternal(false);
@@ -104,30 +104,53 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
   function close() {
     current.current = null;
     setSelected(null);
-    setComposing(false);
+    setDraft(null);
+    setPicking(false);
   }
 
   const sendReply = () => {
-    if (busy || !text.trim() || !selected) return;
+    if (busy || !text.trim() || (!selected && !draft)) return;
     run(async () => {
-      await api.reply(selected, text, internal);
-      setText("");
-      await refresh();
+      if (draft) {
+        const { id } = await api.startConversation!({
+          supplierId: draft.id, subject: "", message: text, orderId: params.get("orderId") ?? undefined,
+        });
+        await open(id);
+      } else {
+        await api.reply(selected!, text, internal);
+        setText("");
+        await refresh();
+      }
     });
   };
 
-  const start = () =>
-    run(async () => {
-      const { id } = await api.startConversation!({ ...form, orderId: params.get("orderId") ?? undefined });
-      setForm({ supplierId: "", subject: "", message: "" });
-      await open(id);
-    });
+  /** Open the chat with a supplier, or an empty one if there is none yet. */
+  function pick(supplierId: string) {
+    const existing = (conversations as (Conversation & { supplierId?: string })[])
+      .find((c) => c.supplierId === supplierId);
+    if (existing) return void open(existing.id);
+    const supplier = suppliers.find((s) => s.id === supplierId);
+    if (!supplier) return;
+    close();
+    setText("");
+    setInternal(false);
+    setDraft(supplier);
+  }
+
+  // Arriving from the Chat button on the results page.
+  useEffect(() => {
+    const id = params.get("supplierId");
+    if (picked.current || !id || !loaded || !suppliers.length) return;
+    picked.current = true;
+    pick(id);
+  }, [loaded, suppliers]);
 
   const active = conversations.find((c) => c.id === selected);
   const shown = conversations.filter((c) =>
-    `${c.with} ${c.subject}`.toLowerCase().includes(search.toLowerCase())
+    c.with.toLowerCase().includes(search.toLowerCase())
   );
-  const inPane = composing || selected !== null;
+  const inPane = draft !== null || selected !== null;
+  const title = draft?.name ?? active?.with ?? "";
 
   return (
     <div className="flex h-[100dvh] overflow-hidden bg-white">
@@ -135,13 +158,22 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
         <div className="flex items-center justify-between py-3 pl-16 pr-4 md:pl-4">
           <h1 className="text-lg font-semibold text-neutral-900">Chat</h1>
           {canStart && (
-            <button aria-label="New chat" title="New chat"
-              onClick={() => { close(); setComposing(true); }}
-              className="rounded-lg p-2 text-neutral-600 hover:bg-neutral-200">
-              <SquarePen size={18} />
+            <button onClick={() => setPicking(!picking)}
+              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-[#3d6bff] hover:bg-neutral-200">
+              <Plus size={16} /> Add supplier
             </button>
           )}
         </div>
+        {picking && (
+          <div className="mx-3 mb-2 max-h-56 overflow-y-auto rounded-lg border border-neutral-200 bg-white shadow-sm">
+            {suppliers.map((s) => (
+              <button key={s.id} onClick={() => { setPicking(false); pick(s.id); }}
+                className="block w-full truncate px-3 py-2 text-left text-sm text-neutral-900 hover:bg-neutral-100">
+                {s.name}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="relative px-3 pb-2">
           <Search size={14} className="absolute left-6 top-3 text-neutral-400" />
           <input className={`${field} pl-8`} placeholder="Search" value={search}
@@ -156,7 +188,6 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
               <Avatar name={c.with} />
               <span className="min-w-0 flex-1">
                 <span className={`block truncate text-sm text-neutral-900 ${c.unread ? "font-bold" : ""}`}>{c.with}</span>
-                <span className="block truncate text-xs text-neutral-500">{c.subject}</span>
               </span>
               <span className="text-[11px] text-neutral-400">{day(c.lastMessageAt)}</span>
               {c.unread && <span className="h-2 w-2 rounded-full bg-[#3d6bff]" />}
@@ -171,33 +202,13 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
             <button onClick={close} aria-label="Back" className="text-neutral-600 md:hidden">
               <ArrowLeft size={18} />
             </button>
-            {active && !composing && <Avatar name={active.with} />}
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-neutral-900">{composing ? "New chat" : active?.with}</div>
-              {!composing && <div className="truncate text-xs text-neutral-500">{active?.subject}</div>}
-            </div>
+            {title && <Avatar name={title} />}
+            <div className="truncate text-sm font-semibold text-neutral-900">{title}</div>
           </header>
         )}
         {error && <p className="px-4 py-2 text-sm text-red-600">{error}</p>}
 
-        {composing ? (
-          <div className="flex max-w-xl flex-col gap-3 p-4">
-            <select className={field} value={form.supplierId}
-              onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
-              <option value="">Select a supplier</option>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-            <input className={field} placeholder="Subject" value={form.subject}
-              onChange={(e) => setForm({ ...form, subject: e.target.value })} />
-            <textarea className={field} rows={5} placeholder="Type a message" value={form.message}
-              onChange={(e) => setForm({ ...form, message: e.target.value })} />
-            <button onClick={start}
-              disabled={busy || !form.supplierId || !form.subject.trim() || !form.message.trim()}
-              className="self-end rounded-lg bg-[#3d6bff] px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-              Start chat
-            </button>
-          </div>
-        ) : selected ? (
+        {inPane ? (
           <>
             <div className="flex-1 overflow-y-auto px-4 py-3">
               {thread.map((m, i) => {
@@ -208,7 +219,7 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
                     {newDay && <div className="my-3 text-center text-xs text-neutral-400">{day(m.createdAt)}</div>}
                     <div className={`mb-2 flex flex-col ${mine ? "items-end" : "items-start"}`}>
                       <span className="mb-0.5 text-[11px] text-neutral-400">
-                        {m.internal ? "Internal note" : mine ? "You" : active?.with}{" · "}{time(m.createdAt)}
+                        {m.internal ? "Internal note" : mine ? "You" : title}{" · "}{time(m.createdAt)}
                       </span>
                       <div className={`max-w-[75%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm text-neutral-900 ${
                         m.internal ? "border border-amber-300 bg-amber-50" : mine ? "bg-[#e0e7ff]" : "bg-neutral-100"
@@ -237,7 +248,7 @@ export default function Chat({ side, api }: { side: "buyer" | "supplier"; api: A
                   <Send size={18} />
                 </button>
               </div>
-              {side === "buyer" && (
+              {side === "buyer" && !draft && (
                 <label className="mt-2 flex items-center gap-2 text-xs text-neutral-600">
                   <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />
                   Internal note

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { headerVisible, sidebarVisible } from "./navConfig";
 import { useMailLink } from "../lib/useMailLink";
+import { UnreadBadge } from "../components/UnreadBadge";
 
 type NavItem = {
   id: string;
@@ -213,7 +214,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 href={href}
                 title={collapsed ? label : undefined}
                 aria-current={active ? "page" : undefined}
-                className={`flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors ${
+                className={`relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors ${
                   active
                     ? "bg-[#3d6bff]/10 text-[#3d6bff]"
                     : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
@@ -221,6 +222,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <Icon size={18} strokeWidth={2} className="shrink-0" />
                 <span className={collapsed ? "md:hidden" : ""}>{label}</span>
+                {id === "mail" && <UnreadBadge href={href} />}
               </Link>
             );
           })}
