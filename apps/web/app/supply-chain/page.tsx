@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { formatMoney } from "../../lib/format";
 import { createPortal } from "react-dom";
+import { BulkImport } from "../../components/BulkImport";
 import {
   Boxes,
   CheckCircle2,
@@ -28,7 +29,7 @@ import {
 } from "lucide-react";
 import { fetchCurrentSupplier, type Supplier } from "../../lib/supplierAuthApi";
 import {
-  listSupplyChainOffers,
+  fetchMyOffers,
   deleteSupplyChainOffer,
   resolveImageUrl,
   hasPartNumber,
@@ -326,8 +327,8 @@ export default function SupplyChainPage() {
 
   // Only fetch once we know a supplier is logged in.
   const { data, isLoading, error } = useQuery({
-    queryKey: ["supply-chain"],
-    queryFn: listSupplyChainOffers,
+    queryKey: ["supplier-offers-mine"],
+    queryFn: fetchMyOffers,
     enabled: authChecked && !!loggedInSupplier,
   });
 
@@ -341,7 +342,7 @@ export default function SupplyChainPage() {
 
   const remove = useMutation({
     mutationFn: deleteSupplyChainOffer,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["supply-chain"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["supplier-offers-mine"] }),
   });
 
   function handleDelete(id: string | number, name: string) {
@@ -478,6 +479,8 @@ export default function SupplyChainPage() {
             {loggedInSupplier.businessName}
           </Link>
 
+          <BulkImport supplierName={loggedInSupplier.businessName} />
+          
           <Link
             href="/supply-chain/new"
             className="flex items-center gap-1.5 rounded-full bg-[#3d6bff] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3d6bff]/90"

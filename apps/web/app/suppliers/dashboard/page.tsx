@@ -24,8 +24,6 @@ import {
   LogOut,
   Menu,
   Package,
-  Pencil,
-  Plus,
   Search,
   Send,
   ShieldCheck,
@@ -87,7 +85,7 @@ const CERT_SLOTS = [
 const MAX_CERT_BYTES = 5 * 1024 * 1024;
 
 type View = "overview" | "catalog" | "profile";
-const VIEWS: View[] = ["overview", "catalog", "profile"];
+const VIEWS: View[] = ["overview", "profile"];
 
 type SavedCert = { id: string; fileName: string; uploadedAt: string };
 
@@ -1054,6 +1052,7 @@ export default function SupplierDashboardPage() {
   /* -------------------------------- handlers ------------------------------- */
 
   function go(next: View) {
+    if (next === "catalog") return router.push("/supply-chain");
     setView(next);
     setMenuOpen(false);
     window.history.replaceState(null, "", next === "overview" ? window.location.pathname : `#${next}`);
@@ -1229,9 +1228,6 @@ export default function SupplierDashboardPage() {
                 </span>
               ) : null}
             </Link>
-            <button type="button" onClick={() => go("catalog")} className={navTab(view === "catalog")} aria-current={view === "catalog" ? "page" : undefined}>
-              Catalog
-            </button>
             <Link href="/suppliers/orders" className={navTab(false)}>
               Orders
             </Link>
@@ -1418,9 +1414,9 @@ export default function SupplierDashboardPage() {
                     <p className="mt-1 text-sm text-slate-500">Keep requests and orders moving.</p>
                   </div>
                   <Link href="/supply-chain" className={`${btnDark} w-fit`}>
-                    <Plus className="size-4" />
-                    Add product
-                  </Link>
+                      <Package className="size-4" />
+                      Manage products
+                    </Link>
                 </div>
 
                 <OpenOrdersTable rfqs={allRfqs} orders={ordersData?.orders ?? null} ordersFailed={!!ordersFailed} />
@@ -1575,86 +1571,6 @@ export default function SupplierDashboardPage() {
               </aside>
             </section>
           </>
-        )}
-
-        {/* ------------------------------- CATALOG ------------------------------ */}
-        {view === "catalog" && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <h1 className="text-xl font-bold tracking-tight text-slate-950">Product catalog</h1>
-                <p className="mt-1 text-sm text-slate-500">
-                  {products.length} {products.length === 1 ? "product" : "products"} listed for buyers.
-                </p>
-              </div>
-              <Link href="/supply-chain" className={btnDark}>
-                <Plus size={16} />
-                Add product
-              </Link>
-            </div>
-
-            <Card title="All products" flush>
-              {products.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
-                  <span className="flex size-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-                    <Package size={20} />
-                  </span>
-                  <p className="mt-2 text-sm font-bold text-slate-900">No products listed yet</p>
-                  <p className="max-w-xs text-xs text-slate-500">
-                    Add your first product so buyers can find it and request a quote.
-                  </p>
-                  <Link href="/supply-chain" className={`${btnPrimary} mt-3`}>
-                    <Plus size={16} />
-                    Add product
-                  </Link>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[620px] border-collapse text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-100 bg-slate-50/70">
-                        {["Product name", "Category", "MOQ", "Lead time"].map((h) => (
-                          <th key={h} className={`px-5 py-3 ${eyebrow}`}>
-                            {h}
-                          </th>
-                        ))}
-                        <th className={`px-5 py-3 text-right ${eyebrow}`}>Unit price</th>
-                        <th className="px-5 py-3">
-                          <span className="sr-only">Actions</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {products.map((p) => (
-                        <tr key={p.id} className="border-b border-slate-100 last:border-0 transition hover:bg-slate-50/70">
-                          <td className="px-5 py-4 font-semibold text-slate-900">{p.item}</td>
-                          <td className="px-5 py-4">
-                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
-                              {p.category ?? "Uncategorized"}
-                            </span>
-                          </td>
-                          <td className="px-5 py-4 text-slate-600">{p.moq}</td>
-                          <td className="px-5 py-4 text-slate-600">{p.leadTimeDays} days</td>
-                          <td className="px-5 py-4 text-right font-mono text-xs font-bold text-slate-800">
-                            {formatMoney(Number(p.unitPrice), p.currency)}
-                          </td>
-                          <td className="px-5 py-4 text-right">
-                            <Link
-                              href="/supply-chain"
-                              aria-label={`Edit ${p.item}`}
-                              className="inline-flex rounded-md p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-blue-600"
-                            >
-                              <Pencil size={14} />
-                            </Link>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Card>
-          </div>
         )}
 
         {/* ------------------------------- PROFILE ------------------------------ */}
