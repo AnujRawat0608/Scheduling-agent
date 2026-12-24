@@ -10,6 +10,7 @@ export interface Conversation {
   with: string;
   lastMessageAt: string;
   unread: boolean;
+  orderId?: string | null;
 }
 export interface Message {
   id: string;
