@@ -670,7 +670,7 @@ function NewProcurementInner() {
       className={`w-full bg-slate-100 ${
         // Empty state: heading and request box sit lower, a bit above centre, like Claude's home screen.
         // Raise or lower the 10vh to move them.
-        // With results showing: the page is exactly the screen height (3.5rem is the METIS bar). The results
+        // With results showing: the page is exactly the screen height (3.5rem is the METTIS bar). The results
         // scroll in their own area and the request box sits below it, so nothing ever hides behind the box.
         activeTaskId
           ? "flex h-[calc(100vh_-_3.5rem_-_1px)] flex-col overflow-hidden"

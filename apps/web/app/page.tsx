@@ -45,7 +45,7 @@ const NAV: NavGroup[] = [
     items: [
       { id: "problem", label: "The problem" },
       { id: "approach", label: "The approach" },
-      { id: "features", label: "What Metis tracks" },
+      { id: "features", label: "What Mettis tracks" },
     ],
   },
   {
@@ -53,7 +53,7 @@ const NAV: NavGroup[] = [
     items: [{ id: "ask", num: "01", label: "The request" }],
   },
   {
-    group: "Metis does",
+    group: "Mettis does",
     items: [
       { id: "sourcing", num: "02", label: "Sourcing" },
       { id: "compare", num: "03", label: "Compare" },
@@ -114,7 +114,7 @@ function Cta({
   const base = `inline-block rounded-sm px-5 py-3 text-[13px] font-medium uppercase tracking-[0.08em] transition-colors ${focusRing}`;
   const styles =
     variant === "primary"
-      ? "metis-primary bg-white text-black hover:opacity-85"
+      ? "mettis-primary bg-white text-black hover:opacity-85"
       : "border border-white/25 text-white hover:bg-white/10";
   return (
     <Link
@@ -141,7 +141,7 @@ function BookCallButton({
       type="button"
       data-cal-link={CAL_LINK}
       data-cal-config='{"layout":"month_view"}'
-      className={`metis-primary inline-block rounded-sm bg-white ${pad} text-[13px] font-medium uppercase tracking-[0.08em] text-black transition-opacity hover:opacity-85 ${focusRing}`}
+      className={`mettis-primary inline-block rounded-sm bg-white ${pad} text-[13px] font-medium uppercase tracking-[0.08em] text-black transition-opacity hover:opacity-85 ${focusRing}`}
       style={{ ...mono, backgroundColor: "#ffffff", color: "#000000", border: 0 }}
     >
       {children}
@@ -304,7 +304,7 @@ const STEPS: Step[] = [
     num: "02",
     label: "Sourcing",
     title: "Suppliers found and compared for you.",
-    body: "Metis searches registered suppliers and the public web, then builds one comparison across price, lead time, minimum order quantity and your deadline. Offers found on the web are marked unverified and link to the supplier's own site.",
+    body: "Mettis searches registered suppliers and the public web, then builds one comparison across price, lead time, minimum order quantity and your deadline. Offers found on the web are marked unverified and link to the supplier's own site.",
     mock: (
       <Card label="Example · supplier comparison">
         <div className="space-y-2">
@@ -338,7 +338,7 @@ const STEPS: Step[] = [
     num: "03",
     label: "Compare",
     title: "One plan, not nine quotes.",
-    body: "Metis ranks plans on total cost, with price, tax and shipping converted to your currency, and on lead time against your date. It explains its pick and shows alternatives, including a split across suppliers when no single one covers everything.",
+    body: "Mettis ranks plans on total cost, with price, tax and shipping converted to your currency, and on lead time against your date. It explains its pick and shows alternatives, including a split across suppliers when no single one covers everything.",
     mock: (
       <Card label="Example · recommended plan">
         <div className="mb-3 flex items-center justify-between text-sm">
@@ -359,7 +359,7 @@ const STEPS: Step[] = [
     num: "04",
     label: "Route risk",
     title: "Know the route before you commit.",
-    body: "Pick the supplier's region and your destination. Metis shows disruption on the lane from public news, so a blocked strait doesn't surprise you after you've ordered. Coverage is growing and currently focuses on key sea chokepoints.",
+    body: "Pick the supplier's region and your destination. Mettis shows disruption on the lane from public news, so a blocked strait doesn't surprise you after you've ordered. Coverage is growing and currently focuses on key sea chokepoints.",
     mock: (
       <Card label="Example · lane check">
         <div className="mb-3 flex items-center justify-between text-sm">
@@ -381,7 +381,7 @@ const STEPS: Step[] = [
     num: "05",
     label: "Approve",
     title: "Nothing goes out until you approve.",
-    body: "Review the plan and approve it. Metis then sends RFQs to the chosen suppliers, who reply from their own portal. You can also order straight from catalog suppliers.",
+    body: "Review the plan and approve it. Mettis then sends RFQs to the chosen suppliers, who reply from their own portal. You can also order straight from catalog suppliers.",
     mock: (
       <Card label="Example · approval">
         <div className="flex items-center justify-between">
@@ -412,7 +412,7 @@ const STEPS: Step[] = [
   },
 ];
 
-/* ---------- what Metis tracks ----------
+/* ---------- what Mettis tracks ----------
    Keep each status honest: change "In development" to "Live" only when it works for real users. */
 
 type FeatureStatus = "Live" | "In development" | "Planned";
@@ -480,8 +480,8 @@ export default function Home() {
       {/* The layout reserves space at the bottom for the floating dock. That space shows the
           body background, which is white, so paint it black while this page is mounted. */}
       <style>{`
-        html, html.dark, body, html.dark body { background: #0e0e0f !important; } html body aside.metis-outline.metis-outline { background: #0e0e0f !important; }
-        @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } } html body .metis-primary.metis-primary { background-color: #ffffff !important; color: #000000 !important; }
+        html, html.dark, body, html.dark body { background: #0e0e0f !important; } html body aside.mettis-outline.mettis-outline { background: #0e0e0f !important; }
+        @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } } html body .mettis-primary.mettis-primary { background-color: #ffffff !important; color: #000000 !important; }
       `}</style>
 
       {/* TOP BAR: logo left, one primary action right */}
@@ -490,12 +490,12 @@ export default function Home() {
           <div className="flex items-center gap-8">
             <Link
               href="/"
-              aria-label="Metis home"
+              aria-label="Mettis home"
               className={`flex items-center gap-3 rounded ${focusRing}`}
             >
               <Image src="/metis-icon.png" alt="" width={32} height={32} priority />
               <span className="text-[14px] font-semibold tracking-[0.3em]" style={mono}>
-                METIS
+                METTIS
               </span>
             </Link>
             <nav aria-label="Main" className="hidden items-center gap-6 text-[14px] text-white/60 md:flex">
@@ -506,7 +506,7 @@ export default function Home() {
                 href="#features"
                 className={`rounded transition-colors hover:text-white ${focusRing}`}
               >
-                What Metis tracks
+                What Mettis tracks
               </a>
               <a
                 href="#suppliers"
@@ -533,7 +533,7 @@ export default function Home() {
 
       <div className="flex px-6 lg:pl-0 lg:pr-6">
         {/* LEFT OUTLINE (desktop only) */}
-        <aside className="metis-outline lg:pl-6 sticky top-16 hidden h-[calc(100vh-4rem)] w-[260px] shrink-0 self-start overflow-y-auto py-10 pr-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:block !bg-transparent">
+        <aside className="mettis-outline lg:pl-6 sticky top-16 hidden h-[calc(100vh-4rem)] w-[260px] shrink-0 self-start overflow-y-auto py-10 pr-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:block !bg-transparent">
           <Sidebar active={active} />
         </aside>
 
@@ -545,7 +545,7 @@ export default function Home() {
               Sourcing for physical parts, ready for your approval.
             </h1>
             <p className="mb-6 max-w-[900px] text-[20px] font-light leading-[1.6] text-white/60 md:text-[24px]">
-              Describe the part, the quantity and the date. Metis searches registered suppliers and the
+              Describe the part, the quantity and the date. Mettis searches registered suppliers and the
               public web, compares them on price, lead time and your deadline, and checks the
               shipping route for disruption. Nothing goes out until you approve.
             </p>
@@ -578,20 +578,20 @@ export default function Home() {
 
           <Section id="approach">
             <Eyebrow>The approach</Eyebrow>
-            <H2>Metis does the legwork and leaves the decision to you.</H2>
+            <H2>Mettis does the legwork and leaves the decision to you.</H2>
             <Body>
-              You describe the part once. Metis finds suppliers, builds one comparison, checks the
+              You describe the part once. Mettis finds suppliers, builds one comparison, checks the
               route, and stops for your approval before any RFQ is sent.
             </Body>
           </Section>
 
-          {/* WHAT METIS TRACKS */}
+          {/* WHAT METTIS TRACKS */}
           <Section id="features">
-            <Eyebrow>What Metis tracks</Eyebrow>
+            <Eyebrow>What Mettis tracks</Eyebrow>
             <H2>Not just the unit price. The full picture of what you will pay and when it arrives.</H2>
             <div className="mb-10">
               <Body>
-                Metis is being built around the questions procurement teams actually ask. Each
+                Mettis is being built around the questions procurement teams actually ask. Each
                 capability is labelled with where it stands today.
               </Body>
             </div>
@@ -656,7 +656,7 @@ export default function Home() {
                 href={FORM_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`metis-primary inline-block rounded-sm px-5 py-3 text-[13px] font-medium uppercase tracking-[0.08em] ${focusRing}`}
+                className={`mettis-primary inline-block rounded-sm px-5 py-3 text-[13px] font-medium uppercase tracking-[0.08em] ${focusRing}`}
                 style={{ ...mono, backgroundColor: "#ffffff", color: "#000000" }}
               >
                 Fill the form (2 minutes)
@@ -702,7 +702,7 @@ export default function Home() {
                   </li>
                   <li>
                     <a href="#features" className={`rounded hover:text-white ${focusRing}`}>
-                      What Metis tracks
+                      What Mettis tracks
                     </a>
                   </li>
                 </ul>
@@ -778,7 +778,7 @@ export default function Home() {
                 </ul>
               </div>
             </div>
-            <div className="mt-12 text-[13px] text-white/45">© 2026 Metis</div>
+            <div className="mt-12 text-[13px] text-white/45">© 2026 Mettis</div>
           </footer>
         </main>
       </div>

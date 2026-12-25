@@ -470,7 +470,7 @@ export function RequestComposer(p: Props) {
             What do you need to source today?
           </h1>
           <p className="mt-2 text-sm text-neutral-500">
-            Metis finds suppliers, compares them, and waits for your approval.
+            Mettis finds suppliers, compares them, and waits for your approval.
           </p>
         </div>
       )}

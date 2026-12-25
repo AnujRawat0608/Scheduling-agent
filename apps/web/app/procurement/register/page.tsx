@@ -1,22 +1,25 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
+import { DM_Sans, Outfit } from "next/font/google";
 import {
-  Briefcase,
-  Lock,
-  CheckCircle2,
-  Mail,
-  MapPin,
-  ShieldCheck,
   ArrowRight,
+  Briefcase,
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
   Eye,
   EyeOff,
-  AlertCircle,
-  ChevronDown,
-  Search,
-  Scale,
+  LoaderCircle,
+  Lock,
+  Mail,
+  MapPin,
   Route,
+  Scale,
+  Search,
+  ShieldCheck,
+  type LucideIcon,
 } from "lucide-react";
 import { registerProcurer } from "../../../lib/procurerAuthApi";
 import {
@@ -24,87 +27,26 @@ import {
   getCountryConfig,
   guessCountryFromTimezone,
 } from "../../../lib/countryConfig";
-import { PortalFooter } from "../../../components/PortalFooter";
 
-// Paints the page, and the strip behind the dock, the same charcoal as the home page.
-// Only applies while this page is mounted.
-const PAGE_BG_CSS = "html, html.dark, body, html.dark body { background: #0e0e0f !important; }";
+const bodyFont = DM_Sans({ subsets: ["latin"] });
+const headingFont = Outfit({ subsets: ["latin"] });
 
-/* ------------------------------------------------------------------ */
-/* UI pieces (this page is always dark, so the palette is hardcoded)   */
-/* ------------------------------------------------------------------ */
+// This page is always light, including the strip behind the dock.
+const PAGE_BG_CSS = "html, html.dark, body, html.dark body { background: #f8fafc !important; }";
 
-const baseInput =
-  "w-full rounded-lg border bg-white/[0.04] px-3.5 py-2.5 text-sm text-white outline-none transition placeholder:text-white/35 focus:ring-1";
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const LINK_CLASS =
+  "font-medium text-[#F54900] transition-colors hover:text-orange-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600";
+
+const BUTTON_CLASS =
+  "inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-[#F54900] px-6 text-sm font-medium text-white shadow-sm transition-colors hover:bg-orange-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 disabled:cursor-not-allowed disabled:opacity-60";
 
 function inputClass(hasError?: boolean, extra = "") {
   const tone = hasError
-    ? "border-red-400/70 focus:border-red-400 focus:ring-red-400"
-    : "border-white/15 focus:border-[#EA580C] focus:ring-[#EA580C]";
-  return `${baseInput} ${tone} ${extra}`.trim();
-}
-
-const SELECT_EXTRA = "cursor-pointer [&>option]:bg-[#161618] [&>option]:text-white";
-
-function Field({
-  label,
-  optional,
-  children,
-  span2,
-  error,
-  hint,
-}: {
-  label: string;
-  optional?: boolean;
-  children: React.ReactNode;
-  span2?: boolean;
-  error?: string;
-  hint?: string;
-}) {
-  return (
-    <label className={`block space-y-1.5 ${span2 ? "sm:col-span-2" : ""}`}>
-      <span className="block text-xs font-medium tracking-wide text-white/55">
-        {label}
-        {optional && <span className="ml-1 font-normal text-white/40">(optional)</span>}
-      </span>
-      {children}
-      {error ? (
-        <span className="block text-xs text-red-300">{error}</span>
-      ) : hint ? (
-        <span className="block text-xs text-white/40">{hint}</span>
-      ) : null}
-    </label>
-  );
-}
-
-function StepCard({
-  step,
-  icon: Icon,
-  title,
-  description,
-  children,
-}: {
-  step: string;
-  icon: React.ElementType;
-  title: string;
-  description: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="space-y-5 rounded-2xl border border-white/10 p-5 sm:p-6">
-      <div className="flex items-start gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EA580C]/10 text-[#EA580C]">
-          <Icon size={16} />
-        </span>
-        <div>
-          <p className="text-xs font-medium tracking-wide text-[#EA580C]">{step}</p>
-          <h2 className="text-sm font-semibold text-white">{title}</h2>
-          <p className="mt-0.5 text-xs text-white/55">{description}</p>
-        </div>
-      </div>
-      {children}
-    </section>
-  );
+    ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/20"
+    : "border-slate-300 focus:border-orange-600 focus:ring-orange-600/20";
+  return `h-11 w-full rounded-lg border bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:ring-2 ${tone} ${extra}`;
 }
 
 const PANEL_POINTS = [
@@ -125,70 +67,159 @@ const PANEL_POINTS = [
   },
 ];
 
-const PANEL_OFFERS = [
-  { name: "Supplier A", tag: "Verified", good: true, detail: "$50.00 · 2 days" },
-  { name: "Supplier B", tag: "Verified", good: true, detail: "$54.20 · 5 days" },
-  { name: "Supplier C", tag: "Web, unverified", good: false, detail: "$47.90 · lead time assumed" },
-];
+/* ---------------------------- UI pieces ---------------------------- */
 
-function HeroPanel() {
+function Shell({ children }: { children: ReactNode }) {
   return (
-    <div className="sticky top-8 hidden self-start overflow-hidden rounded-2xl border border-white/10 bg-[#161618] p-8 text-white lg:block">
-      <p className="text-xs font-medium tracking-wide text-white/50">Build with confidence</p>
-      <h2 className="mt-2 text-2xl font-semibold leading-snug">Buy from a better supply chain.</h2>
+    <main className={`${bodyFont.className} -mb-28 flex min-h-screen flex-col bg-slate-50 text-slate-900`}>
+      <style>{PAGE_BG_CSS}</style>
 
-      <ul className="mt-8 space-y-5">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-5">
+          <Link
+            href="/"
+            className={`${headingFont.className} flex items-center gap-2 text-lg font-bold tracking-[0.25em]`}
+          >
+            <span className="h-2.5 w-2.5 rounded-[3px] bg-[#F54900]" aria-hidden="true" />
+            METTIS
+          </Link>
+          <p className="text-sm text-slate-600">
+            Already have an account?{" "}
+            <Link href="/procurement/login" className={LINK_CLASS}>
+              Sign in
+            </Link>
+          </p>
+        </div>
+      </header>
+
+      <div className="mx-auto w-full max-w-6xl flex-1 px-6 py-10 lg:py-16">{children}</div>
+
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-8 text-sm text-slate-500">
+          <p>© {new Date().getFullYear()} Metis. All rights reserved.</p>
+          <Link href="/support" className="font-medium text-slate-600 hover:text-slate-900">
+            Support
+          </Link>
+        </div>
+      </footer>
+    </main>
+  );
+}
+
+function Aside() {
+  return (
+    <aside className="rounded-xl border border-slate-200/70 bg-slate-100/70 p-6 sm:p-10 lg:sticky lg:top-8 lg:col-span-5 lg:self-start">
+      <p className="inline-flex items-center gap-2 rounded-full border border-orange-100 bg-orange-50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-orange-800">
+        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+        Secure procurement portal
+      </p>
+      <h2 className={`${headingFont.className} mt-6 text-2xl font-semibold leading-snug tracking-tight`}>
+        Buy from a better supply chain.
+      </h2>
+      <p className="mt-3 text-sm leading-relaxed text-slate-600">
+        One account gives you supplier search, side-by-side quote comparison, and route risk checks
+        on every order.
+      </p>
+      <ul className="mt-8 space-y-6">
         {PANEL_POINTS.map(({ icon: Icon, title, body }) => (
-          <li key={title} className="flex items-start gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EA580C]/15 text-[#EA580C]">
-              <Icon size={16} />
+          <li key={title} className="flex items-start gap-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-[#F54900]">
+              <Icon className="h-4 w-4" aria-hidden="true" />
             </span>
             <div>
-              <p className="text-sm font-medium">{title}</p>
-              <p className="mt-0.5 text-[13px] leading-relaxed text-white/55">{body}</p>
+              <p className="text-sm font-semibold">{title}</p>
+              <p className="mt-1 text-sm leading-relaxed text-slate-600">{body}</p>
             </div>
           </li>
         ))}
       </ul>
-
-      {/* Example only: labelled so nobody mistakes it for a real result */}
-      <div aria-hidden="true" className="mt-8 rounded-xl border border-white/10 bg-white/[0.03] p-4">
-        <p className="mb-3 text-[11px] text-white/45">Example · supplier comparison</p>
-        <div className="space-y-2">
-          {PANEL_OFFERS.map((o) => (
-            <div
-              key={o.name}
-              className="flex items-center justify-between gap-3 border-b border-white/5 pb-2 text-[13px] text-white/70 last:border-0 last:pb-0"
-            >
-              <span className="flex flex-wrap items-center gap-2">
-                {o.name}
-                <span
-                  className={`rounded-full border px-2 py-0.5 text-[10px] ${
-                    o.good
-                      ? "border-[#EA580C]/30 bg-[#EA580C]/15 text-[#fb923c]"
-                      : "border-amber-500/30 bg-amber-500/10 text-amber-300"
-                  }`}
-                >
-                  {o.tag}
-                </span>
-              </span>
-              <span className="text-[11px] text-white/50">{o.detail}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-6 flex items-center gap-1.5 border-t border-white/10 pt-4 text-xs text-white/50">
-        <ShieldCheck size={13} />
+      <p className="mt-10 border-t border-slate-200 pt-6 text-xs text-slate-500">
         Secure registration · Free to join
-      </div>
-    </div>
+      </p>
+    </aside>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+function Field({
+  label,
+  optional,
+  children,
+  span2,
+  error,
+  hint,
+}: {
+  label: string;
+  optional?: boolean;
+  children: ReactNode;
+  span2?: boolean;
+  error?: string;
+  hint?: string;
+}) {
+  return (
+    <label className={`block ${span2 ? "sm:col-span-2" : ""}`}>
+      <span className="block text-sm font-medium text-slate-800">
+        {label}
+        {optional && <span className="ml-1 font-normal text-slate-500">(optional)</span>}
+      </span>
+      <span className="mt-1.5 block">{children}</span>
+      {error ? (
+        <span className="mt-1.5 block text-sm text-rose-700">{error}</span>
+      ) : hint ? (
+        <span className="mt-1.5 block text-xs text-slate-500">{hint}</span>
+      ) : null}
+    </label>
+  );
+}
+
+function StepCard({
+  step,
+  icon: Icon,
+  title,
+  description,
+  children,
+}: {
+  step: string;
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-7">
+      <div className="flex items-start gap-3.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-orange-100 bg-orange-50 text-[#F54900]">
+          <Icon className="h-4 w-4" aria-hidden="true" />
+        </span>
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-orange-700">{step}</p>
+          <h2 className={`${headingFont.className} mt-0.5 text-base font-semibold`}>{title}</h2>
+          <p className="mt-0.5 text-sm text-slate-600">{description}</p>
+        </div>
+      </div>
+      <div className="mt-6">{children}</div>
+    </section>
+  );
+}
+
+function Select({ empty, children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement> & { empty: boolean }) {
+  const invalid = props["aria-invalid"] === true;
+  return (
+    <span className="relative block">
+      <select
+        {...props}
+        className={inputClass(invalid, `cursor-pointer appearance-none pr-10 ${empty ? "!text-slate-400" : ""}`)}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        aria-hidden="true"
+        className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+      />
+    </span>
+  );
+}
+
+/* ------------------------------ Page ------------------------------ */
 
 type FieldErrors = Partial<
   Record<
@@ -203,9 +234,8 @@ export default function ProcurerRegisterPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
-  // Business (required)
+  // Business (required). The buyer's country is the delivery destination for route risk checks.
   const [companyName, setCompanyName] = useState("");
-  // The buyer's country is the delivery destination for route risk checks.
   const [country, setCountry] = useState("");
   const [contactName, setContactName] = useState("");
 
@@ -254,8 +284,9 @@ export default function ProcurerRegisterPage() {
     }, 50);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError(null);
 
     const errors: FieldErrors = {};
@@ -263,6 +294,8 @@ export default function ProcurerRegisterPage() {
     const postal = pincode.trim();
     const phoneTrimmed = phone.trim();
 
+    if (!email.trim()) errors.email = "Please add your work email.";
+    else if (!EMAIL_PATTERN.test(email.trim())) errors.email = "Please enter a valid email address.";
     if (password.length < 8) errors.password = "Password must be at least 8 characters.";
     if (!companyName.trim()) errors.companyName = "Please add your business name.";
     if (!country) errors.country = "Please select your country.";
@@ -324,369 +357,335 @@ export default function ProcurerRegisterPage() {
 
   if (isSuccess) {
     return (
-      <main className="-mb-28 flex min-h-screen flex-col bg-[#0e0e0f] text-white">
-        <style>{PAGE_BG_CSS}</style>
-        <div className="mx-auto flex w-full max-w-6xl flex-1 items-center px-6 py-16">
-          <div className="grid w-full grid-cols-1 items-center gap-12 lg:grid-cols-2">
-            <div className="space-y-4 rounded-2xl border border-green-500/30 bg-green-500/10 p-8 text-center">
-              <CheckCircle2 size={32} className="mx-auto text-green-400" />
-              <h1 className="text-lg font-semibold text-white">You&apos;re all set</h1>
-              <p className="text-sm text-white/60">
-                Your account is ready. Describe what you need to buy and Metis will find suppliers,
-                compare their quotes and check the route risk for you.
-              </p>
-              <Link
-                href="/procurement/new"
-                className="inline-flex items-center gap-2 rounded-lg bg-[#EA580C] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#EA580C]/90"
-              >
-                Start your first request
-                <ArrowRight size={15} />
-              </Link>
-            </div>
-            <HeroPanel />
-          </div>
+      <Shell>
+        <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12 lg:gap-10">
+          <section
+            role="status"
+            className="flex flex-col items-center justify-center rounded-xl border border-slate-200/90 bg-white p-8 text-center shadow-sm sm:p-12 lg:col-span-7"
+          >
+            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-600">
+              <CircleCheck className="h-6 w-6" aria-hidden="true" />
+            </span>
+            <h1 className={`${headingFont.className} mt-5 text-2xl font-semibold tracking-tight sm:text-3xl`}>
+              You&apos;re all set
+            </h1>
+            <p className="mt-3 max-w-md text-sm leading-relaxed text-slate-600">
+              Your account is ready. Describe what you need to buy and Metis will find suppliers,
+              compare their quotes and check the route risk for you.
+            </p>
+            <Link href="/procurement/new" className={`${BUTTON_CLASS} mt-7`}>
+              Start your first request
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </section>
+          <Aside />
         </div>
-        <PortalFooter />
-      </main>
+      </Shell>
     );
   }
 
   return (
-    // Flex column: the content area grows (flex-1) so the footer sits at the bottom of the screen.
-    // -mb-28 cancels the layout's pb-28 so there is no dead space under the footer.
-    <main className="-mb-28 flex min-h-screen flex-col bg-[#0e0e0f] text-white">
-      <style>{PAGE_BG_CSS}</style>
-
-      {/* Top bar */}
-      <header className="border-b border-white/10">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <Link href="/" className="text-sm font-bold uppercase tracking-[0.3em] text-white">
-            Metis
-          </Link>
-          <p className="text-sm text-white/55">
-            Already have an account?{" "}
-            <Link href="/procurement/login" className="font-medium text-[#EA580C] hover:underline">
-              Sign in
-            </Link>
+    <Shell>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-10">
+        <div className="lg:col-span-7">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Registration</p>
+          <h1 className={`${headingFont.className} mt-3 text-3xl font-semibold tracking-tight sm:text-4xl`}>
+            Buy smarter with the right connections.
+          </h1>
+          <p className="mt-3 max-w-lg text-base leading-relaxed text-slate-700">
+            Four quick details and you can send your first sourcing request. It takes about a minute.
           </p>
-        </div>
-      </header>
 
-      <div className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
-        <div className="grid grid-cols-1 items-start gap-12 lg:grid-cols-2">
-          {/* Left: form */}
-          <div className="space-y-8">
-            <div>
-              <p className="text-xs font-medium tracking-wide text-[#EA580C]">Registration</p>
-              <h1 className="mt-2 text-3xl font-semibold leading-tight text-white">
-                Buy smarter with the right connections.
-              </h1>
-              <p className="mt-2 text-sm text-white/55">
-                Four quick details and you can send your first sourcing request. It takes about a
-                minute.
-              </p>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-5">
-              <StepCard
-                step="Step one"
-                icon={Lock}
-                title="Create your account"
-                description="Your login details keep your procurement profile secure."
-              >
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Field label="Work email" span2 error={fieldErrors.email}>
-                    <div className="relative">
-                      <Mail
-                        size={15}
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/40"
-                      />
-                      <input
-                        required
-                        type="email"
-                        autoComplete="email"
-                        maxLength={254}
-                        value={email}
-                        onChange={(e) => {
-                          setEmail(e.target.value);
-                          clearError("email");
-                        }}
-                        placeholder="procurement@yourcompany.com"
-                        aria-invalid={!!fieldErrors.email}
-                        className={inputClass(!!fieldErrors.email, "!pl-10")}
-                      />
-                    </div>
-                  </Field>
-                  <Field label="Password" span2 error={fieldErrors.password}>
-                    <div className="relative">
-                      <input
-                        required
-                        type={showPassword ? "text" : "password"}
-                        minLength={8}
-                        maxLength={72}
-                        autoComplete="new-password"
-                        value={password}
-                        onChange={(e) => {
-                          setPassword(e.target.value);
-                          clearError("password");
-                        }}
-                        placeholder="At least 8 characters"
-                        aria-invalid={!!fieldErrors.password}
-                        className={inputClass(!!fieldErrors.password, "!pr-10")}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((s) => !s)}
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 transition hover:text-white/70"
-                      >
-                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                      </button>
-                    </div>
-                  </Field>
-                </div>
-              </StepCard>
-
-              <StepCard
-                step="Step two"
-                icon={Briefcase}
-                title="Tell us about your business"
-                description="Suppliers see this so they know who they're quoting."
-              >
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Field label="Business name" span2 error={fieldErrors.companyName}>
-                    <input
-                      required
-                      autoComplete="organization"
-                      maxLength={200}
-                      value={companyName}
-                      onChange={(e) => {
-                        setCompanyName(e.target.value);
-                        clearError("companyName");
-                      }}
-                      placeholder="Acme Components Co., Ltd"
-                      aria-invalid={!!fieldErrors.companyName}
-                      className={inputClass(!!fieldErrors.companyName)}
+          <form onSubmit={handleSubmit} noValidate className="mt-8 space-y-5">
+            <StepCard
+              step="Step one"
+              icon={Lock}
+              title="Create your account"
+              description="Your login details keep your procurement profile secure."
+            >
+              <div className="grid grid-cols-1 gap-5">
+                <Field label="Work email" error={fieldErrors.email}>
+                  <span className="relative block">
+                    <Mail
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
                     />
-                  </Field>
-                  <Field
-                    label="Country"
-                    error={fieldErrors.country}
-                    hint="Where your orders are delivered. Used for route risk checks."
-                  >
-                    <select
-                      required
-                      autoComplete="country-name"
-                      value={country}
-                      onChange={(e) => handleCountryChange(e.target.value)}
-                      aria-invalid={!!fieldErrors.country}
-                      className={inputClass(
-                        !!fieldErrors.country,
-                        `${SELECT_EXTRA} ${country ? "" : "!text-white/35"}`
-                      )}
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      maxLength={254}
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        clearError("email");
+                      }}
+                      placeholder="procurement@yourcompany.com"
+                      aria-invalid={!!fieldErrors.email}
+                      className={inputClass(!!fieldErrors.email, "!pl-10")}
+                    />
+                  </span>
+                </Field>
+                <Field label="Password" error={fieldErrors.password} hint="Use at least 8 characters.">
+                  <span className="relative block">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      maxLength={72}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        clearError("password");
+                      }}
+                      placeholder="At least 8 characters"
+                      aria-invalid={!!fieldErrors.password}
+                      className={inputClass(!!fieldErrors.password, "!pr-11")}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((s) => !s)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-pressed={showPassword}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-400 hover:text-slate-700"
                     >
-                      <option value="">Select country</option>
-                      {COUNTRY_OPTIONS.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="Contact person" error={fieldErrors.contactName}>
-                    <input
-                      required
-                      autoComplete="name"
-                      maxLength={200}
-                      value={contactName}
-                      onChange={(e) => {
-                        setContactName(e.target.value);
-                        clearError("contactName");
-                      }}
-                      placeholder="Full name"
-                      aria-invalid={!!fieldErrors.contactName}
-                      className={inputClass(!!fieldErrors.contactName)}
-                    />
-                  </Field>
-                </div>
-              </StepCard>
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </span>
+                </Field>
+              </div>
+            </StepCard>
 
-              {/* Optional details. Collapsed so the form stays short. */}
-              <section className="rounded-2xl border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setShowMore((v) => !v)}
-                  aria-expanded={showMore}
-                  className="flex w-full items-center justify-between gap-3 p-5 text-left sm:px-6"
+            <StepCard
+              step="Step two"
+              icon={Briefcase}
+              title="Tell us about your business"
+              description="Suppliers see this so they know who they're quoting."
+            >
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <Field label="Business name" span2 error={fieldErrors.companyName}>
+                  <input
+                    autoComplete="organization"
+                    maxLength={200}
+                    value={companyName}
+                    onChange={(e) => {
+                      setCompanyName(e.target.value);
+                      clearError("companyName");
+                    }}
+                    placeholder="Acme Components Co., Ltd"
+                    aria-invalid={!!fieldErrors.companyName}
+                    className={inputClass(!!fieldErrors.companyName)}
+                  />
+                </Field>
+                <Field
+                  label="Country"
+                  error={fieldErrors.country}
+                  hint="Where your orders are delivered. Used for route risk checks."
                 >
-                  <span>
-                    <span className="block text-sm font-semibold text-white">
-                      Billing &amp; delivery details{" "}
-                      <span className="font-normal text-white/40">(optional)</span>
-                    </span>
-                    <span className="mt-0.5 block text-xs text-white/55">
-                      Phone, {cfg.taxLabel}, address. Skip this if you&apos;re just getting started.
+                  <Select
+                    empty={!country}
+                    autoComplete="country-name"
+                    value={country}
+                    onChange={(e) => handleCountryChange(e.target.value)}
+                    aria-invalid={!!fieldErrors.country}
+                  >
+                    <option value="">Select country</option>
+                    {COUNTRY_OPTIONS.map((c) => (
+                      <option key={c} value={c} className="text-slate-900">
+                        {c}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Contact person" error={fieldErrors.contactName}>
+                  <input
+                    autoComplete="name"
+                    maxLength={200}
+                    value={contactName}
+                    onChange={(e) => {
+                      setContactName(e.target.value);
+                      clearError("contactName");
+                    }}
+                    placeholder="Full name"
+                    aria-invalid={!!fieldErrors.contactName}
+                    className={inputClass(!!fieldErrors.contactName)}
+                  />
+                </Field>
+              </div>
+            </StepCard>
+
+            {/* Optional details. Collapsed so the form stays short. */}
+            <section className="rounded-xl border border-slate-200/90 bg-white shadow-sm">
+              <button
+                type="button"
+                onClick={() => setShowMore((v) => !v)}
+                aria-expanded={showMore}
+                className="flex w-full items-center justify-between gap-3 rounded-xl p-5 text-left transition-colors hover:bg-slate-50 sm:px-7"
+              >
+                <span>
+                  <span className={`${headingFont.className} block text-base font-semibold`}>
+                    Billing &amp; delivery details{" "}
+                    <span className={`${bodyFont.className} text-sm font-normal text-slate-500`}>
+                      (optional)
                     </span>
                   </span>
-                  <ChevronDown
-                    size={16}
-                    className={`shrink-0 text-white/50 transition-transform ${showMore ? "rotate-180" : ""}`}
-                  />
-                </button>
+                  <span className="mt-0.5 block text-sm text-slate-600">
+                    Phone, {cfg.taxLabel}, address. Skip this if you&apos;re just getting started.
+                  </span>
+                </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${showMore ? "rotate-180" : ""}`}
+                />
+              </button>
 
-                {showMore && (
-                  <div className="grid grid-cols-1 gap-4 border-t border-white/10 p-5 sm:grid-cols-2 sm:px-6">
-                    <Field label="Phone" optional error={fieldErrors.phone}>
-                      <input
-                        type="tel"
-                        autoComplete="tel"
-                        maxLength={40}
-                        value={phone}
-                        onChange={(e) => {
-                          setPhone(e.target.value);
-                          clearError("phone");
-                        }}
-                        placeholder={
-                          cfg.phoneCode
-                            ? `${cfg.phoneCode} ${cfg.phonePlaceholder}`
-                            : cfg.phonePlaceholder
-                        }
-                        aria-invalid={!!fieldErrors.phone}
-                        className={inputClass(!!fieldErrors.phone)}
+              {showMore && (
+                <div className="grid grid-cols-1 gap-5 border-t border-slate-200 p-5 sm:grid-cols-2 sm:px-7 sm:pb-7">
+                  <Field label="Phone" optional error={fieldErrors.phone}>
+                    <input
+                      type="tel"
+                      autoComplete="tel"
+                      maxLength={40}
+                      value={phone}
+                      onChange={(e) => {
+                        setPhone(e.target.value);
+                        clearError("phone");
+                      }}
+                      placeholder={
+                        cfg.phoneCode ? `${cfg.phoneCode} ${cfg.phonePlaceholder}` : cfg.phonePlaceholder
+                      }
+                      aria-invalid={!!fieldErrors.phone}
+                      className={inputClass(!!fieldErrors.phone)}
+                    />
+                  </Field>
+                  <Field label={cfg.taxLabel} optional error={fieldErrors.tax}>
+                    <input
+                      maxLength={40}
+                      value={gstNumber}
+                      onChange={(e) => {
+                        setGstNumber(e.target.value);
+                        clearError("tax");
+                      }}
+                      placeholder={cfg.taxPlaceholder}
+                      autoCapitalize="characters"
+                      aria-invalid={!!fieldErrors.tax}
+                      className={inputClass(!!fieldErrors.tax, "font-mono")}
+                    />
+                  </Field>
+                  <Field label="Address" optional span2>
+                    <span className="relative block">
+                      <MapPin
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
                       />
-                    </Field>
-                    <Field label={cfg.taxLabel} optional error={fieldErrors.tax}>
                       <input
-                        maxLength={40}
-                        value={gstNumber}
-                        onChange={(e) => {
-                          setGstNumber(e.target.value);
-                          clearError("tax");
-                        }}
-                        placeholder={cfg.taxPlaceholder}
-                        autoCapitalize="characters"
-                        aria-invalid={!!fieldErrors.tax}
-                        className={inputClass(!!fieldErrors.tax)}
+                        autoComplete="street-address"
+                        maxLength={300}
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        placeholder="Street address"
+                        className={inputClass(false, "!pl-10")}
                       />
-                    </Field>
-                    <Field label="Address" optional span2>
-                      <div className="relative">
-                        <MapPin
-                          size={15}
-                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/40"
-                        />
-                        <input
-                          autoComplete="street-address"
-                          maxLength={300}
-                          value={address}
-                          onChange={(e) => setAddress(e.target.value)}
-                          placeholder="Street address"
-                          className={inputClass(false, "!pl-10")}
-                        />
-                      </div>
-                    </Field>
-                    <Field label="City" optional>
+                    </span>
+                  </Field>
+                  <Field label="City" optional>
+                    <input
+                      autoComplete="address-level2"
+                      maxLength={100}
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="City"
+                      className={inputClass()}
+                    />
+                  </Field>
+                  <Field label={cfg.stateLabel} optional>
+                    {cfg.states ? (
+                      <Select
+                        empty={!state}
+                        autoComplete="address-level1"
+                        value={state}
+                        onChange={(e) => setState(e.target.value)}
+                      >
+                        <option value="">{cfg.statePlaceholder}</option>
+                        {cfg.states.map((s) => (
+                          <option key={s} value={s} className="text-slate-900">
+                            {s}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : (
                       <input
-                        autoComplete="address-level2"
+                        autoComplete="address-level1"
                         maxLength={100}
-                        value={city}
-                        onChange={(e) => setCity(e.target.value)}
-                        placeholder="City"
+                        value={state}
+                        onChange={(e) => setState(e.target.value)}
+                        placeholder={cfg.statePlaceholder}
                         className={inputClass()}
                       />
-                    </Field>
-                    <Field label={cfg.stateLabel} optional>
-                      {cfg.states ? (
-                        <select
-                          autoComplete="address-level1"
-                          value={state}
-                          onChange={(e) => setState(e.target.value)}
-                          className={inputClass(
-                            false,
-                            `${SELECT_EXTRA} ${state ? "" : "!text-white/35"}`
-                          )}
-                        >
-                          <option value="">{cfg.statePlaceholder}</option>
-                          {cfg.states.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          autoComplete="address-level1"
-                          maxLength={100}
-                          value={state}
-                          onChange={(e) => setState(e.target.value)}
-                          placeholder={cfg.statePlaceholder}
-                          className={inputClass()}
-                        />
-                      )}
-                    </Field>
-                    <Field label={cfg.postalLabel} optional error={fieldErrors.pincode}>
-                      <input
-                        autoComplete="postal-code"
-                        maxLength={20}
-                        value={pincode}
-                        onChange={(e) => {
-                          setPincode(e.target.value);
-                          clearError("pincode");
-                        }}
-                        placeholder={cfg.postalPlaceholder}
-                        aria-invalid={!!fieldErrors.pincode}
-                        className={inputClass(!!fieldErrors.pincode)}
-                      />
-                    </Field>
-                  </div>
-                )}
-              </section>
-
-              {formError && (
-                <div
-                  ref={errorRef}
-                  role="alert"
-                  className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300"
-                >
-                  <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                  <span>{formError}</span>
+                    )}
+                  </Field>
+                  <Field label={cfg.postalLabel} optional error={fieldErrors.pincode}>
+                    <input
+                      autoComplete="postal-code"
+                      maxLength={20}
+                      value={pincode}
+                      onChange={(e) => {
+                        setPincode(e.target.value);
+                        clearError("pincode");
+                      }}
+                      placeholder={cfg.postalPlaceholder}
+                      aria-invalid={!!fieldErrors.pincode}
+                      className={inputClass(!!fieldErrors.pincode)}
+                    />
+                  </Field>
                 </div>
               )}
+            </section>
 
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                <p className="flex items-center gap-1.5 text-xs text-white/50">
-                  <ShieldCheck size={13} />
-                  Your details are stored securely.
-                </p>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#EA580C] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#EA580C]/90 disabled:opacity-50 sm:w-auto"
-                >
-                  {isSubmitting ? "Creating account…" : "Create procurer account"}
-                  {!isSubmitting && <ArrowRight size={15} />}
-                </button>
+            {formError && (
+              <div
+                ref={errorRef}
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+              >
+                <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{formError}</span>
               </div>
-              <p className="text-center text-xs text-white/40">
-                By continuing, you agree to our{" "}
-                <Link href="/terms" className="underline hover:text-white/70">
-                  terms
-                </Link>{" "}
-                and{" "}
-                <Link href="/privacy" className="underline hover:text-white/70">
-                  privacy policy
-                </Link>
-                .
+            )}
+
+            <div className="flex flex-col-reverse gap-4 pt-1 sm:flex-row sm:items-center sm:justify-between">
+              <p className="flex items-center gap-1.5 text-xs text-slate-500">
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                Your details are stored securely.
               </p>
-            </form>
-          </div>
-
-          {/* Right: hero panel */}
-          <HeroPanel />
+              <button type="submit" disabled={isSubmitting} className={`${BUTTON_CLASS} w-full sm:w-auto`}>
+                {isSubmitting ? (
+                  <>
+                    <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Creating account…
+                  </>
+                ) : (
+                  <>
+                    Create procurer account
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            </div>
+            <p className="text-center text-xs text-slate-500 sm:text-left">
+              By continuing, you agree to the Metis{" "}
+              <Link href="/terms" className="hover:underline">
+                terms
+              </Link>{" "}
+              and{" "}
+              <Link href="/privacy" className="hover:underline">
+                privacy policy
+              </Link>
+              .
+            </p>
+          </form>
         </div>
-      </div>
 
-      <PortalFooter />
-    </main>
+        <Aside />
+      </div>
+    </Shell>
   );
 }

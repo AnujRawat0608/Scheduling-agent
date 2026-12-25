@@ -125,11 +125,12 @@ function AppHeader() {
         <div className="flex items-center gap-3">
           {/* Small screens only: opens the sidebar drawer */}
           <SidebarMenuButton />
-          <Link
+         <Link
             href={isBuyerPage ? "/procurement/new" : "/supply-chain"}
-            className="text-lg font-bold tracking-[0.2em] text-neutral-900"
+            className="flex items-center gap-2 text-lg font-bold tracking-[0.25em] text-neutral-900"
           >
-            METIS
+            <span className="h-2.5 w-2.5 rounded-[3px] bg-[#F54900]" aria-hidden="true" />
+            METTIS
           </Link>
         </div>
 
