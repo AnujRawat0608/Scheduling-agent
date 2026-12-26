@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { hasProcurerToken } from "../../lib/procurerAuthApi";
@@ -17,6 +18,14 @@ const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" 
 const format = (day: string, options: Intl.DateTimeFormatOptions) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", { ...options, timeZone: "UTC" });
 
+function flagFor(orderBy: string | null | undefined) {
+  if (!orderBy) return null;
+  const daysLeft = (Date.parse(orderBy) - Date.parse(today())) / 86_400_000;
+  if (daysLeft < 0) return { label: "Late", cls: "bg-red-100 text-red-700" };
+  if (daysLeft <= 7) return { label: "Order this week", cls: "bg-amber-100 text-amber-800" };
+  return { label: "On track", cls: "bg-green-100 text-green-700" };
+}
+
 export default function PlanningPage() {
   const router = useRouter();
   const [authed, setAuthed] = useState(false);
@@ -32,7 +41,8 @@ export default function PlanningPage() {
 function Planner() {
   const qc = useQueryClient();
   const [text, setText] = useState("");
-  const [planId, setPlanId] = useState("");
+  // A reminder email links here with ?plan=<id>.
+  const [planId, setPlanId] = useState(() => new URLSearchParams(window.location.search).get("plan") ?? "");
 
   const plans = useQuery({ queryKey: ["plans"], queryFn: listPlans });
   const detail = useQuery({
@@ -121,21 +131,29 @@ function Planner() {
             <ul className="divide-y divide-neutral-200 rounded-xl border border-neutral-200 bg-white">
               {rows.map((i) => {
                 const late = !!i.orderBy && i.orderBy < today();
+                const flag = flagFor(i.orderBy);
+                const request = `We need ${i.quantity} units of ${i.item} by ${i.needBy}.`;
                 return (
                   <li key={i.id} className="flex flex-wrap items-center gap-4 p-4">
                     <div className="w-20">
                       <p className={`text-lg font-semibold ${late ? "text-red-600" : "text-neutral-900"}`}>
                         {i.orderBy ? format(i.orderBy, { day: "numeric", month: "short" }) : "—"}
                       </p>
-                      <p className={`text-[11px] ${late ? "text-red-600" : "text-neutral-500"}`}>
-                        {late ? "Overdue" : "Order by"}
-                      </p>
+                      <p className="text-[11px] text-neutral-500">Order by</p>
                     </div>
 
                     <div className="min-w-[180px] flex-1">
-                      <p className="text-sm font-medium text-neutral-900">{i.item}</p>
+                      <p className="text-sm font-medium text-neutral-900">
+                        {i.item}
+                        {flag && (
+                          <span className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-medium ${flag.cls}`}>
+                            {flag.label}
+                          </span>
+                        )}
+                      </p>
                       <p className="text-[11px] text-neutral-500">
-                        {i.leadTimeDays} days lead time{i.leadTimeAssumed ? " (estimate, no supplier match)" : ""}
+                        {i.leadTimeDays} {i.leadTimeDays === 1 ? "day" : "days"} lead time
+                        {i.leadTimeAssumed ? " (estimate, no supplier match)" : ""}
                         {i.indicativeTotal && `, about ${formatMoney(Number(i.indicativeTotal), "INR")}`}
                       </p>
                     </div>
@@ -168,6 +186,14 @@ function Planner() {
                         className={`${field} block`}
                       />
                     </label>
+                    {i.quantity && i.needBy && (
+                      <Link
+                        href={`/procurement/new?prefill=${encodeURIComponent(request)}`}
+                        className="rounded-lg border border-[#EA580C] px-3 py-1.5 text-[11px] font-medium text-[#EA580C]"
+                      >
+                        Start request
+                      </Link>
+                    )}
                     <button
                       onClick={() => window.confirm(`Remove ${i.item} from this plan?`) && remove.mutate(i.id)}
                       className="text-[11px] font-medium text-neutral-500 hover:text-red-600"
@@ -186,7 +212,7 @@ function Planner() {
             <p className="text-xs text-neutral-500">
               {incomplete > 0
                 ? `Add a quantity and need-by date to ${incomplete} item${incomplete === 1 ? "" : "s"} to approve.`
-                : "Approving saves this schedule. Nothing is sent to suppliers."}
+                : "Approve to get an email 3 days before each order-by date. Nothing is sent to suppliers."}
             </p>
             <button
               onClick={() => approve.mutate()}

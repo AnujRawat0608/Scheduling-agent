@@ -2,6 +2,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import "dotenv/config";
 import express from "express";
+import path from "path";
 import { runsRouter } from "./routes/runs.js";
 import { authRouter } from "./routes/auth.js";
 import { procurementRouter } from "./routes/procurement.js";
@@ -12,9 +13,7 @@ import { supplierOrdersRouter } from "./routes/supplierOrders.js";
 import { adminAuthRouter } from "./routes/adminAuth.js";
 import { adminSuppliersRouter } from "./routes/adminSuppliers.js";
 import { rfqRouter } from "./routes/rfqs.js";
-import path from "path";
 import { uploadsRouter } from "./routes/uploads.js";
-import { startFxRefreshJob } from "./procurement/lib/refreshFxRates.js";
 import { fxRatesRouter } from "./routes/fxRates.js";
 import { procurerAuthRouter } from "./routes/procurerAuth.js";
 import { catalogRouter } from "./routes/catalog.js";
@@ -25,16 +24,16 @@ import { rfqAcceptRouter } from "./routes/rfqAccept.js";
 import { tariffRouter } from "./routes/tariff.js";
 import { rfqRevisionRouter } from "./routes/rfqRevision.js";
 import { supplierTrustRouter } from "./routes/supplierTrust.js";
-import { warmSeedCatalogs } from "./procurement/lib/webSourcing/seedSuppliers.js"; // adjust the path
 import { messagesRouter } from "./routes/messages.js";
 import { rfqAttachmentRouter } from "./routes/rfqAttachments.js";
 import { plansRouter } from "./routes/plans.js";
+import { startFxRefreshJob } from "./procurement/lib/refreshFxRates.js";
+import { warmSeedCatalogs } from "./procurement/lib/webSourcing/seedSuppliers.js";
+import { planReminderRouter, startPlanReminders } from "./lib/planReminders.js";
+
 void warmSeedCatalogs();
-
-
-
-
 startFxRefreshJob();
+startPlanReminders();
 
 process.on("unhandledRejection", (err) => {
   console.error("Unhandled rejection (server stays up):", err);
@@ -68,6 +67,7 @@ app.use(
 app.use(express.json());
 app.use(cookieParser());
 
+app.use("/api", planReminderRouter);
 app.use("/api/uploads", uploadsRouter);
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
 app.use("/api", runsRouter);
@@ -90,7 +90,6 @@ app.use("/api/rfq-orders", rfqAcceptRouter);
 app.use("/api/rfq-orders", rfqRevisionRouter);
 app.use("/api", tariffRouter);
 app.use("/api", supplierTrustRouter);
-app.use("/api", supplierOrdersRouter); 
 app.use("/api/conversations", messagesRouter);
 app.use("/api/rfqs", rfqAttachmentRouter);
 app.use("/api", plansRouter);

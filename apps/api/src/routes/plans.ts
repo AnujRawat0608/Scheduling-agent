@@ -88,6 +88,8 @@ plansRouter.patch("/plans/:id/items/:itemId", ...guard, async (req, res) => {
     const [item] = await db.select().from(planItems).where(where);
     if (!item) return res.status(404).json({ error: "not found" });
     if (changes.needBy) changes.orderBy = orderByFor(changes.needBy, item.leadTimeDays ?? 21);
+    // A new date deserves a new reminder.
+    if (changes.needBy && changes.needBy !== item.needBy) changes.remindedAt = null;
 
     const [updated] = await db.update(planItems).set(changes).where(where).returning();
     await backToDraft(plan.id);

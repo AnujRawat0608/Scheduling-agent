@@ -22,4 +22,5 @@ export const planItems = pgTable("plan_items", {
   leadTimeAssumed: boolean("lead_time_assumed").notNull().default(true),
   indicativeTotal: numeric("indicative_total", { precision: 12, scale: 2 }), // INR
   taskId: uuid("task_id"),                  // set once sourcing starts
+  remindedAt: timestamp("reminded_at"),     // set when the reminder email is sent
 });

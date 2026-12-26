@@ -295,6 +295,11 @@ function NewProcurementInner() {
 
   // The active request lives in the URL (?task=<id>), so it survives refresh, back and navigation.
   const activeTaskId = searchParams.get("task");
+    useEffect(() => {
+    const prefill = searchParams.get("prefill");
+    if (prefill) setText(prefill.slice(0, 1000));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // With results showing, the page is exactly one screen tall and the results scroll inside it.
   // Lock the window's own scrolling too, otherwise a second scrollbar appears next to the results one.
