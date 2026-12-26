@@ -2,13 +2,16 @@
 // Kept in its own file because a Next.js layout may only export the layout itself.
 
 // Pages that get the METIS bar. To add a new page, add its path here.
-export const SHOW_ON = ["/procurement", "/catalog", "/supply-chain", "/suppliers"];
+export const SHOW_ON = ["/procurement", "/planning", "/catalog", "/supply-chain", "/suppliers"];
 
 // Pages inside those sections that must NOT get the bar (they have their own header).
 export const HIDE_ON = [
   "/procurement/login",
   "/procurement/register",
   "/procurement/forgot-password",
+  "/planning/login",
+  "/planning/register",
+  "/planning/forgot-password",
   "/suppliers/login",
   "/suppliers/register",
   "/suppliers/forgot-password",

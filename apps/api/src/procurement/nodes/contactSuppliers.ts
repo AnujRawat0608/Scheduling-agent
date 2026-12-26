@@ -114,7 +114,7 @@ function offerSpecs(offer: typeof supplierOffers.$inferSelect): SupplierQuote["s
  * Both filters are part of the database query, so the MAX_CANDIDATES limit is spent on suppliers
  * that qualify and not on rows that would be thrown away afterwards.
  */
-async function sourceOneItem(
+export async function sourceOneItem(
   item: string,
   quantity: number,
   countries: string[],

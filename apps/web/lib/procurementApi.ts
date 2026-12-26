@@ -6,7 +6,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
  * fetch() for buyer-only endpoints: attaches the buyer's login token and, if the server says
  * the buyer isn't signed in (401), clears the stale token and sends them to the login page.
  */
-async function authedFetch(path: string, init?: RequestInit): Promise<Response> {
+export async function authedFetch(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {

@@ -16,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   type LucideIcon,
+  ClipboardList,
 } from "lucide-react";
 import { headerVisible, sidebarVisible } from "./navConfig";
 import { useMailLink } from "../lib/useMailLink";
@@ -39,6 +40,14 @@ const ITEMS: NavItem[] = [
     href: "/procurement/new",
     isActive: (p) => p.startsWith("/procurement"),
   },
+
+  {
+  id: "planning",
+  label: "Plan",
+  Icon: ClipboardList,
+  href: "/planning",
+  isActive: (p) => p.startsWith("/planning"),
+},
   {
     id: "catalog",
     label: "Catalog",

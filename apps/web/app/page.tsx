@@ -46,6 +46,7 @@ const NAV: NavGroup[] = [
       { id: "problem", label: "The problem" },
       { id: "approach", label: "The approach" },
       { id: "features", label: "What Mettis tracks" },
+      { id: "planning", label: "Planning ahead" },
     ],
   },
   {
@@ -609,6 +610,41 @@ export default function Home() {
                 </div>
               ))}
             </div>
+          </Section>
+
+          {/* PLANNING AHEAD */}
+          <Section id="planning">
+            <Eyebrow>Planning ahead</Eyebrow>
+            <H2>Know when to order, not just where.</H2>
+            <div className="mb-4">
+              <Body>
+                Tell Mettis what you are planning to build and when you need each part. It lays out a
+                schedule with an order-by date for every item, based on supplier lead time, or a
+                clearly marked estimate when there is no supplier match. Adjust it, then approve the
+                plan.
+              </Body>
+            </div>
+            <div className="mb-8">
+              <Pill tone="warn">In development</Pill>
+            </div>
+            <Card label="Example · order schedule">
+              <div className="space-y-2 text-sm text-white/70">
+                {[
+                  { by: "Order by 20 Feb", item: "200 ESP32 boards", need: "needed 15 Mar" },
+                  { by: "Order by 8 Mar", item: "200 enclosures", need: "needed 1 Apr" },
+                  { by: "Order by 2 Apr", item: "500 LiPo batteries", need: "needed 1 May" },
+                ].map((r) => (
+                  <div
+                    key={r.item}
+                    className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2 last:border-0 last:pb-0"
+                  >
+                    <span className="text-[#7aa4ff]">{r.by}</span>
+                    <span>{r.item}</span>
+                    <span className="text-[11px] text-white/50">{r.need}</span>
+                  </div>
+                ))}
+              </div>
+            </Card>
           </Section>
 
           {/* NUMBERED STORY: a real sequence, so the numbers stay */}
